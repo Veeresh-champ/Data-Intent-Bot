@@ -66,15 +66,15 @@ class Settings:
     openrouter_base_url: str = os.getenv(
         "OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1"
     )
-    agent_model: str = os.getenv("AGENT_MODEL", "google/gemini-2.5-flash")
+    agent_model: str = os.getenv("AGENT_MODEL", "google/gemini-3.5-flash")
 
     # OpenUI generation: "openrouter" (default) or "thesys" (OpenUI Gateway)
     openui_provider: str = os.getenv("OPENUI_PROVIDER", "openrouter").lower()
-    openui_model: str = os.getenv("OPENUI_MODEL", "google/gemini-2.5-flash")
+    openui_model: str = os.getenv("OPENUI_MODEL", "google/gemini-3.5-flash")
     openui_model_options: list = field(
         default_factory=lambda: _list(
             "OPENUI_MODEL_OPTIONS",
-            "google/gemini-2.5-flash,openai/gpt-4.1-mini,anthropic/claude-sonnet-4.5",
+            "google/gemini-3.5-flash,openai/gpt-4.1-mini,anthropic/claude-sonnet-4.5",
         )
     )
     thesys_api_key: str = os.getenv("THESYS_API_KEY", "")
@@ -92,6 +92,12 @@ class Settings:
     # instead of 8.9 s, same output. OpenRouter's provider "sort: latency"
     # was measured too and made things slower, so it is not used.
     llm_fast_mode: bool = _bool("LLM_FAST_MODE", True)
+    # Newer models (gemini-3.x) reject "reasoning off" with a 400, so fast
+    # mode asks for low reasoning effort instead of none.
+    llm_reasoning_effort: str = os.getenv("LLM_REASONING_EFFORT", "low")
+    # Tried in order by OpenRouter when the chosen model fails or is retired
+    # (google/gemini-2.5-flash was removed in 2026 and broke every query).
+    llm_fallback_models: list = field(default_factory=lambda: _list("LLM_FALLBACK_MODELS", "openai/gpt-4.1-mini"))
 
     # JEV routing
     jev_enabled: bool = _bool("JEV_ENABLED", True)
@@ -149,7 +155,14 @@ def openrouter_speed_options():
 
     if not settings.llm_fast_mode:
         return {}
-    return {"reasoning": {"enabled": False}}
+    return {"reasoning": {"effort": settings.llm_reasoning_effort}}
+
+
+def openrouter_routing(model):
+    """OpenRouter model fallbacks: try model first, then LLM_FALLBACK_MODELS."""
+
+    chain = [model] + [m for m in settings.llm_fallback_models if m and m != model]
+    return {"models": chain[:3]} if len(chain) > 1 else {}
 
 
 # The IBM HR attrition dataset (scripts/import_ibm_hr.py). The chatbot can
@@ -162,6 +175,6 @@ SEPARATE_DATASET_COLLECTIONS = frozenset({IBM_HR_COLLECTION})
 # to schema discovery, query generation or the query validator.
 INTERNAL_COLLECTIONS = frozenset(
     {"app_users", "app_sessions", "chat_threads", "audit_log", "app_api_keys", "app_usage", "app_feedback",
-     "app_artifacts", "app_datasets", "app_projects", "app_catalog_meta", "agent_query_log",
+     "app_artifacts", "app_datasets", "app_dataset_edits", "app_projects", "app_catalog_meta", "agent_query_log",
      "security_log"}
 )

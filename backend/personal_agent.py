@@ -15,7 +15,7 @@ import time
 
 import httpx
 
-from backend.config import settings
+from backend.config import openrouter_routing, settings
 
 PERSONAS = [
     {"id": "payroll-sales-india",
@@ -71,7 +71,8 @@ class AgentError(RuntimeError):
 def llm(messages, tools=None, max_tokens=1800):
     if not settings.openrouter_api_key:
         raise AgentError("OPENROUTER_API_KEY is not set, so the personal agent has no model.")
-    body = {"model": settings.agent_model, "messages": messages, "temperature": 0.2, "max_tokens": max_tokens}
+    body = {"model": settings.agent_model, "messages": messages, "temperature": 0.2, "max_tokens": max_tokens,
+            **openrouter_routing(settings.agent_model)}
     if tools:
         body["tools"] = tools
     try:

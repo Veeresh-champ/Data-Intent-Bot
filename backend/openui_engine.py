@@ -26,7 +26,7 @@ from pathlib import Path
 
 import httpx
 
-from backend.config import openrouter_speed_options, settings
+from backend.config import openrouter_routing, openrouter_speed_options, settings
 from backend.observability import logger, record_llm
 
 ASSET_DIR = Path(__file__).resolve().parent / "openui"
@@ -693,6 +693,7 @@ async def stream_openui(messages, model_override=None, stage="openui generation"
             if name == "openrouter":
                 body["usage"] = {"include": True}
                 body.update(openrouter_speed_options())
+                body.update(openrouter_routing(model))
             headers = {"Authorization": f"Bearer {api_key}"}
             if name == "openrouter":
                 headers["X-Title"] = "Queryable Chatbot"

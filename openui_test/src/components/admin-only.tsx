@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { FileSpreadsheet, ShieldAlert } from "lucide-react";
 
+import { BatchUpload } from "@/components/batch-upload";
 import { DatasetUpload, isDatasetFile } from "@/components/dataset-upload";
 import { useAsk } from "@/components/tools/shared";
 
@@ -29,14 +30,15 @@ export function AdminOnly({ role, children }: { role: string | null; children: R
 }
 
 /**
- * Drop an Excel/CSV file anywhere on the app to add it as a dataset
- * (admins). Opens the same preview-and-import flow as the Data catalog,
- * then offers to ask about the new data in a fresh chat.
+ * Drop Excel/CSV files anywhere on the app to add them as datasets (any
+ * signed-in user; uploads are private to them by default). One file opens
+ * the preview-and-import flow; several files open the batch importer.
  */
 export function ChatFileDrop({ enabled }: { enabled: boolean }) {
   const ask = useAsk();
   const [dragging, setDragging] = useState(false);
   const [file, setFile] = useState<File | null>(null);
+  const [batch, setBatch] = useState<File[] | null>(null);
 
   useEffect(() => {
     if (!enabled) return;
@@ -66,8 +68,9 @@ export function ChatFileDrop({ enabled }: { enabled: boolean }) {
       event.preventDefault();
       depth = 0;
       setDragging(false);
-      const dropped = event.dataTransfer?.files?.[0];
-      if (dropped && isDatasetFile(dropped)) setFile(dropped);
+      const dropped = Array.from(event.dataTransfer?.files ?? []).filter(isDatasetFile);
+      if (dropped.length > 1) setBatch(dropped);
+      else if (dropped[0]) setFile(dropped[0]);
     };
     window.addEventListener("dragenter", onEnter);
     window.addEventListener("dragleave", onLeave);
@@ -82,21 +85,39 @@ export function ChatFileDrop({ enabled }: { enabled: boolean }) {
   }, [enabled]);
 
   useEffect(() => {
-    if (!file) return;
-    const onKey = (event: KeyboardEvent) => event.key === "Escape" && setFile(null);
+    if (!file && !batch) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      setFile(null);
+      setBatch(null);
+    };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [file]);
+  }, [file, batch]);
 
   if (!enabled) return null;
   return (
     <>
-      {dragging && !file && (
+      {dragging && !file && !batch && (
         <div className="qc-drop-overlay" aria-hidden="true">
           <div>
             <FileSpreadsheet size={34} />
-            <strong>Drop to add as a dataset</strong>
+            <strong>Drop to add as datasets</strong>
             <span>CSV, TSV, TXT, Excel or JSON · save it or use it without saving</span>
+          </div>
+        </div>
+      )}
+      {batch && (
+        <div className="qc-modal" role="dialog" aria-modal="true" aria-label="Add datasets" onClick={() => setBatch(null)}>
+          <div className="qc-modal__card dx-upload-card" onClick={(event) => event.stopPropagation()}>
+            <h2 className="qc-section-title"><FileSpreadsheet size={15} /> Add {batch.length} files</h2>
+            <BatchUpload
+              initialFiles={batch}
+              onClose={() => setBatch(null)}
+              onDone={(results) => {
+                if (results.length === 1) ask(`Give me an overview of the ${results[0].name} collection with key statistics`);
+              }}
+            />
           </div>
         </div>
       )}

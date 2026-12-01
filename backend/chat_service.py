@@ -27,6 +27,7 @@ from backend.guardrails import GuardrailViolation, check_question
 from backend.insights import result_insights
 from backend.jev_router import interpret_route, route_question
 from backend.observability import finish_trace, logger, record_span, start_trace
+from backend.query_repair import normalize_query
 from backend.openui_validator import validate as validate_openui
 from backend.openui_engine import (
     LineSanitizer,
@@ -425,20 +426,30 @@ class ChatRun:
                 _QUERY_CACHE.pop(cache_key, None)
                 result = None
 
-        for attempt in range(0 if result is not None else 2):
+        field_fixes = None
+        model_error = None  # set when the LLM itself failed (not the query)
+        # Three tries: each retry is told the validator's specific reason.
+        for attempt in range(0 if result is not None else 3):
             try:
                 query = await asyncio.to_thread(
                     langchain_agent.generate_database_query, query_question, repair
                 )
             except Exception as error:  # noqa: BLE001
                 repair = f"Query generation exception: {error}"
+                model_error = str(error)
+                logger.warning("query generation failed: %s", error)
                 query = None
                 continue
+            model_error = None
             if not query:
                 repair = "The model did not return a valid JSON query."
                 continue
             if isinstance(query, dict) and query.get("unanswerable"):
                 break  # the data has no field for what was asked: say so, don't retry
+            # Equivalent stricter shape (find+sort -> aggregate, "desc" -> -1,
+            # near-miss field names); the validator still has the final say.
+            query = await asyncio.to_thread(normalize_query, query)
+            field_fixes = query.pop("_field_fixes", None) if isinstance(query, dict) else None
             try:
                 result = await asyncio.to_thread(langchain_agent.execute_mongodb_query, query)
                 _remember_query(cache_key, query)
@@ -465,6 +476,22 @@ class ChatRun:
                 f"None of the datasets available here has a field for {missing}, so I won't estimate it. "
                 "Pick another project in the header, or ask about a field this data has.",
                 "info",
+            ))
+            yield self.text_end()
+            return
+
+        if (result is None or not isinstance(result, list)) and model_error:
+            self.trace.status = "model_unavailable"
+            for event in self.tool_events("query_mongodb", {"question": question},
+                                          {"ok": False, "error": "The AI model could not be reached."}):
+                yield event
+            yield self.text_start()
+            yield self.text(fallback_message_ui(
+                "The AI model is unavailable right now",
+                "Your data is fine, but the language model that writes the query did not respond "
+                "(it may be retired, rate-limited or out of credit). Try again, pick another model in the header, "
+                "or ask an administrator to check AGENT_MODEL and OPENROUTER_API_KEY.",
+                "warning",
             ))
             yield self.text_end()
             return
@@ -499,6 +526,7 @@ class ChatRun:
                 "truncated": truncated,
                 "latency_ms": round(latency * 1000),
                 "preview": result[:25],
+                **({"field_fixes": field_fixes} if field_fixes else {}),
             },
         ):
             yield event

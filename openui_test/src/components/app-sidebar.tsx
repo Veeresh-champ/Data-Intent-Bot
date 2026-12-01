@@ -17,6 +17,7 @@ import {
   Settings,
   ShieldCheck,
   Sun,
+  Table2,
   Target,
   Workflow,
 } from "lucide-react";
@@ -27,6 +28,7 @@ import { useLocalStorage } from "@/lib/use-browser";
 /** Tool pages, each rendered by an <AgentInterface.Route> in cloud-chat.tsx. */
 export const TOOL_ROUTES = {
   search: "search",
+  explorer: "explorer",
   lab: "lab",
   insights: "insights",
   opportunities: "opportunities",
@@ -41,6 +43,7 @@ export const TOOL_ROUTES = {
 } as const;
 
 const TOOLS = [
+  { path: TOOL_ROUTES.explorer, label: "Data explorer", icon: <Table2 size={16} /> },
   { path: TOOL_ROUTES.lab, label: "Analytics lab", icon: <Orbit size={16} /> },
   { path: TOOL_ROUTES.insights, label: "Insights studio", icon: <Lightbulb size={16} /> },
   { path: TOOL_ROUTES.opportunities, label: "Opportunities", icon: <Target size={16} /> },

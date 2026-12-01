@@ -328,6 +328,7 @@ def test_fast_mode_adds_openrouter_speed_options(monkeypatch):
     from backend import config
 
     monkeypatch.setattr(config, "settings", replace(config.settings, llm_fast_mode=True))
-    assert config.openrouter_speed_options() == {"reasoning": {"enabled": False}}
+    # Low effort, never "off": reasoning-only models (gemini-3.x) reject enabled=False.
+    assert config.openrouter_speed_options() == {"reasoning": {"effort": config.settings.llm_reasoning_effort}}
     monkeypatch.setattr(config, "settings", replace(config.settings, llm_fast_mode=False))
     assert config.openrouter_speed_options() == {}

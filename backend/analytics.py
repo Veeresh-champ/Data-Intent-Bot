@@ -780,6 +780,9 @@ def _grouped_analysis(rows, query):
             charts.append({"kind": "bars", "title": label, "format": fmt, "rows": bar_rows[:15]})
         if not averaged and len(pairs) <= 6 and all(v >= 0 for v in values):
             charts.append({"kind": "donut", "title": "Share of total", "format": fmt, "rows": bar_rows})
+        if not averaged and len(pairs) >= 7 and all(v > 0 for v in values):
+            # Too many slices for a donut: a treemap shows every group's share at once.
+            charts.append({"kind": "treemap", "title": "Share of total", "format": fmt, "rows": bar_rows[:40]})
         if not averaged and len(pairs) >= 5 and total > 0:
             charts.append({"kind": "pareto", "title": "How concentrated it is", **_pareto([{"spend": v} for v in values])})
         if not averaged:
@@ -933,11 +936,52 @@ def _document_analysis(collection, rows):
         insights.append({"kind": "average", "title": f"{strength} link between {_words(x_key)} and {_words(y_key)}",
                          "value": f"r {r:.2f}",
                          "detail": f"{'higher' if r >= 0 else 'lower'} {_words(y_key)} goes with higher {_words(x_key)}"})
+    if numeric and len(docs) >= 8:
+        dist = _distribution([float(d[numeric[0]]) for d in docs])
+        if dist:
+            charts.append({"kind": "distribution", "title": f"How {_words(numeric[0])} is spread",
+                           "format": _format_of(numeric[0]), **dist})
+            if dist["outliers"]:
+                insights.append({"kind": "outlier", "title": f"{dist['outliers']} unusual {_words(numeric[0])} value"
+                                 f"{'s' if dist['outliers'] != 1 else ''}",
+                                 "value": str(dist["outliers"]), "detail": "outside 1.5× the middle 50% range (IQR rule)"})
     if not charts:
         return None
     plural = "s" if len(docs) != 1 else ""
     return {"title": f"{len(docs)} record{plural} from {source}", "stats": stats[:4],
-            "charts": charts[:4], "insights": insights[:4]}
+            "charts": charts[:5], "insights": insights[:4]}
+
+
+def _distribution(values, bins=10):
+    """Histogram plus box-plot summary (quartiles, mean, IQR outliers) of numbers."""
+
+    values = sorted(v for v in values if isinstance(v, (int, float)) and math.isfinite(v))
+    if len(values) < 8 or values[0] == values[-1]:
+        return None
+
+    def quantile(q):
+        pos = (len(values) - 1) * q
+        low = int(pos)
+        high = min(low + 1, len(values) - 1)
+        return values[low] + (values[high] - values[low]) * (pos - low)
+
+    q1, median, q3 = quantile(0.25), quantile(0.5), quantile(0.75)
+    iqr = q3 - q1
+    lo_fence, hi_fence = q1 - 1.5 * iqr, q3 + 1.5 * iqr
+    width = (values[-1] - values[0]) / bins
+    counts = [0] * bins
+    for v in values:
+        counts[min(int((v - values[0]) / width), bins - 1)] += 1
+    return {
+        "bins": [{"from": round(values[0] + i * width, 4), "to": round(values[0] + (i + 1) * width, 4), "count": c}
+                 for i, c in enumerate(counts)],
+        "box": {"min": values[0], "q1": round(q1, 4), "median": round(median, 4), "q3": round(q3, 4),
+                "max": values[-1], "mean": round(sum(values) / len(values), 4),
+                "whisker_low": min(v for v in values if v >= lo_fence),
+                "whisker_high": max(v for v in values if v <= hi_fence)},
+        "outliers": sum(1 for v in values if v < lo_fence or v > hi_fence) if iqr else 0,
+        "n": len(values),
+    }
 
 
 _COUNT_KEY = re.compile(r"(count|total|number|^n$|companies|records|rows|customers|employees|accounts|orders)", re.IGNORECASE)

@@ -94,6 +94,28 @@ function toMarkdown(report: Report) {
   return lines.join("\n");
 }
 
+/**
+ * PDF through the browser's own print engine ("Save as PDF"): the same
+ * escaped report HTML, printed from a hidden frame with print-friendly
+ * page rules. No extra library, and the text stays selectable.
+ */
+function printPdf(report: Report) {
+  const frame = document.createElement("iframe");
+  frame.setAttribute("aria-hidden", "true");
+  frame.style.cssText = "position:fixed;right:0;bottom:0;width:0;height:0;border:0";
+  const printCss = "<style>@page{margin:14mm}tr,li,.kpi{break-inside:avoid}h2{break-after:avoid}body{margin:0 auto}</style></head>";
+  frame.srcdoc = toHtml(report).replace("</head>", printCss);
+  frame.onload = () => {
+    try {
+      frame.contentWindow?.focus();
+      frame.contentWindow?.print();
+    } finally {
+      window.setTimeout(() => frame.remove(), 60_000);
+    }
+  };
+  document.body.appendChild(frame);
+}
+
 function toHtml(report: Report) {
   const esc = (v: unknown) => cell(v).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
   const cols = report.table.columns;
@@ -244,6 +266,9 @@ function ReportBody({ report }: { report: Report }) {
         </button>
         <button type="button" className="qc-ghost-button" onClick={() => save(fileName(report, "html"), toHtml(report), "text/html")}>
           <Download size={13} /> Report
+        </button>
+        <button type="button" className="qc-ghost-button" onClick={() => printPdf(report)} title="Opens the print dialog: choose Save as PDF">
+          <Download size={13} /> PDF
         </button>
       </div>
 

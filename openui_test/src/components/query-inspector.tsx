@@ -1,7 +1,11 @@
 "use client";
 
-import { defineArtifactRenderer } from "@openuidev/react-ui";
-import { Database, ShieldCheck, TriangleAlert } from "lucide-react";
+import { defineArtifactRenderer, useNav } from "@openuidev/react-ui";
+import { Database, ShieldCheck, Table2, TriangleAlert, Wand2 } from "lucide-react";
+
+import { TOOL_ROUTES } from "@/components/app-sidebar";
+import { describeQuery } from "@/lib/query-describe";
+import { mongoToExplorerFilters, queryFilter, useExplorerLink } from "@/lib/explorer-link";
 
 /**
  * Branded renderers for the backend's tool calls, registered with OpenUI's
@@ -26,6 +30,7 @@ type QueryResult = {
   latency_ms?: number;
   preview?: Record<string, unknown>[];
   error?: string;
+  field_fixes?: Record<string, string>;
 };
 
 type QueryProps = { args: QueryArgs; result: QueryResult | null; streaming: boolean; id: string };
@@ -63,6 +68,32 @@ function PreviewTable({ rows }: { rows: Record<string, unknown>[] }) {
         </tbody>
       </table>
     </div>
+  );
+}
+
+/** "Show me the rows behind this answer": opens the Data explorer with the query's filters. */
+function OpenInExplorer({ args }: { args: QueryArgs }) {
+  const { navigate } = useNav();
+  const open = useExplorerLink((s) => s.open);
+  if (!args.collection) return null;
+  const filters = mongoToExplorerFilters(queryFilter(args));
+  const joins = (args.pipeline ?? []).some((stage) => stage && typeof stage === "object" && ("$lookup" in stage || "$unionWith" in stage));
+  const note = filters === null
+    ? "The answer's filter is too complex to replay here, so all rows are shown."
+    : joins
+      ? "This answer also used joined data; only the main dataset is shown."
+      : "Rows behind the chat answer";
+  return (
+    <button
+      type="button"
+      className="qi-open"
+      onClick={() => {
+        open({ dataset: args.collection as string, filters: filters ?? [], note });
+        navigate(TOOL_ROUTES.explorer);
+      }}
+    >
+      <Table2 size={14} /> Open these rows in Data explorer
+    </button>
   );
 }
 
@@ -117,6 +148,23 @@ export const queryInspectorRenderer = defineArtifactRenderer<QueryProps>({
         <div><dt>Rows</dt><dd>{result?.rows_returned ?? "—"}{result?.truncated ? " (limit reached)" : ""}</dd></div>
         <div><dt>Validation</dt><dd>{result?.ok === false ? "Rejected" : "Passed allowlist validator"}</dd></div>
       </dl>
+      <h3 className="qi-panel__subtitle">What was calculated</h3>
+      <ol className="qi-steps">
+        {describeQuery(args).steps.map((step, index) => <li key={index}>{step}</li>)}
+      </ol>
+      {describeQuery(args).columns.length > 0 && (
+        <p className="qi-columns">
+          <span>Columns used</span>
+          {describeQuery(args).columns.map((column) => <code key={column}>{column}</code>)}
+        </p>
+      )}
+      {result?.field_fixes && Object.keys(result.field_fixes).length > 0 && (
+        <p className="qi-fixes">
+          <Wand2 size={13} /> Field names matched automatically:{" "}
+          {Object.entries(result.field_fixes).map(([from, to]) => <span key={from}><code>{from}</code> → <code>{to}</code></span>)}
+        </p>
+      )}
+      <OpenInExplorer args={args} />
       <h3 className="qi-panel__subtitle">Executed query</h3>
       <pre className="qi-code">{JSON.stringify(args, null, 2)}</pre>
       {result?.preview && (

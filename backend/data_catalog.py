@@ -1,16 +1,19 @@
 """Data catalog admin API: browse collections and add datasets from Excel/CSV.
 
-Admins (browser session, ``role == "admin"``) drop an ``.xlsx`` or ``.csv``
-file, see a preview of the detected columns and types, and import it as a
-new MongoDB collection. The chatbot picks it up on the next question: schema
+Any signed-in user drops an ``.xlsx`` or ``.csv`` file, sees a preview of
+the detected columns and types, and imports it as a new MongoDB collection.
+Uploads by non-admins are **private** by default (owner and admins only)
+and can be shared with everyone by their owner; only the owner or an admin
+may replace, append to, edit or delete a dataset, and only admins put
+datasets into projects. The chatbot picks it up on the next question: schema
 discovery is cleared after every import, and uploaded collections are always
 queryable, even when ``QUERYABLE_COLLECTIONS`` restricts the sample data.
 
     GET    /api/catalog                     -> collections, fields, samples, dataset metadata
     POST   /api/catalog/preview             -> parse a file, return columns/types/first rows (no write)
     POST   /api/catalog/upload              -> import a file as a collection
-    PATCH  /api/catalog/{name}              -> rename label / edit description
-    DELETE /api/catalog/{name}              -> drop an uploaded dataset
+    PATCH  /api/catalog/{name}              -> label / description / visibility (owner or admin)
+    DELETE /api/catalog/{name}              -> drop an uploaded dataset (owner or admin)
 
 Uploads can target one project (``project`` form field) and carry tags.
 Every preview includes a data-quality report (empty and sparse columns,
@@ -30,6 +33,7 @@ sample collections are protected.
 import csv
 import io
 import json
+import os
 import re
 import zipfile
 from datetime import date, datetime, time, timedelta, timezone
@@ -37,7 +41,7 @@ from datetime import date, datetime, time, timedelta, timezone
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from pydantic import BaseModel, Field
 
-from backend.admin import _audit, require_admin, require_member
+from backend.admin import _audit, require_member
 from backend.config import INTERNAL_COLLECTIONS
 from backend import projects as project_store
 from backend.db import business_collection_names, db, disabled_collections, invalidate_project_cache
@@ -57,6 +61,8 @@ BATCH = 1000
 NAME_PATTERN = re.compile(r"^[a-z][a-z0-9_]{1,47}$")
 ALLOWED_SUFFIXES = (".csv", ".tsv", ".txt", ".xlsx", ".xlsm", ".json", ".jsonl", ".ndjson")
 TEMPORARY_HOURS = 24  # "Use without saving" uploads are dropped after this
+VISIBILITIES = ("private", "everyone")
+MAX_USER_DATASETS = int(os.getenv("MAX_USER_DATASETS", "25"))  # per non-admin user
 
 TRUE_WORDS = {"true", "yes", "y"}
 FALSE_WORDS = {"false", "no", "n"}
@@ -604,6 +610,7 @@ def _public_meta(doc):
         "rows": doc.get("rows"),
         "quality": doc.get("quality"),
         "temporary": bool(doc.get("temporary")),
+        "visibility": doc.get("visibility", "everyone"),
         "expires_at": _iso(doc.get("expires_at")) if doc.get("temporary") else None,
     }
 
@@ -647,10 +654,18 @@ def get_catalog(admin=Depends(require_member)):
 
     purge_expired()
     full = catalog()
+    for item in full["collections"]:
+        item["can_manage"] = bool(item["dataset"]) and can_manage(admin, item["dataset"])
     if admin.get("role") == "admin":
         return full
     allowed = project_store.allowed_collections(admin)
     return {"collections": [c for c in full["collections"] if c["name"] in allowed]}
+
+
+def can_manage(user, dataset_doc):
+    """Owner or administrator: may replace, append, edit, share or delete."""
+
+    return user.get("role") == "admin" or (dataset_doc or {}).get("uploaded_by") == user.get("username")
 
 
 def _check_name(name, mode):
@@ -678,7 +693,7 @@ async def _read(file: UploadFile):
 async def preview(
     file: UploadFile = File(...),
     sheet: str | None = Form(None),
-    admin=Depends(require_admin),
+    admin=Depends(require_member),
 ):
     """Parse the file and show what would be imported, without writing anything."""
 
@@ -732,7 +747,8 @@ async def upload(
     project: str | None = Form(None),
     tags: str = Form(""),
     temporary: bool = Form(False),
-    admin=Depends(require_admin),
+    visibility: str | None = Form(None),
+    admin=Depends(require_member),
 ):
     """Import one file (or sheet) as a queryable collection, optionally into a project.
 
@@ -743,11 +759,11 @@ async def upload(
     purge_expired()
     return import_file(file.filename, await _read(file), actor=admin, name=name, label=label,
                        description=description, sheet=sheet, mode=mode, project=project, tags=tags,
-                       temporary=temporary)
+                       temporary=temporary, visibility=visibility)
 
 
 def import_file(filename, content, actor, name=None, label=None, description="", sheet=None,
-                mode="create", project=None, tags="", temporary=False):
+                mode="create", project=None, tags="", temporary=False, visibility=None):
     """Parse, validate and store one sheet. Shared by the upload API and scripts.
 
     Safe by construction: the target project and name are checked before
@@ -758,6 +774,11 @@ def import_file(filename, content, actor, name=None, label=None, description="",
 
     if mode not in {"create", "replace", "append"}:
         raise _bad("bad_request", "mode must be create, replace or append.")
+    is_admin = actor.get("role") == "admin"
+    if visibility is not None and visibility not in VISIBILITIES:
+        raise _bad("bad_request", "visibility must be private or everyone.")
+    if project and not is_admin:
+        raise _bad("forbidden", "Only administrators can add datasets to a project.", 403)
     target_project = None
     if project:
         target_project = project_store.projects.find_one({"_id": project}, {"_id": 1, "name": 1})
@@ -766,6 +787,14 @@ def import_file(filename, content, actor, name=None, label=None, description="",
     parsed = parse_upload(filename, content, sheet or None)
     name = (name or suggested_name(filename, parsed["sheet"], parsed["sheets"])).strip().lower()
     _check_name(name, mode)
+    existing = datasets.find_one({"name": name})
+    if existing and not can_manage(actor, existing):
+        raise _bad("forbidden", f"'{name}' belongs to another user. Pick another name.", 403)
+    if (not existing and not is_admin
+            and datasets.count_documents({"uploaded_by": actor["username"]}) >= MAX_USER_DATASETS):
+        raise _bad("quota", f"You can keep up to {MAX_USER_DATASETS} datasets. Delete one first.", 409)
+    if visibility is None:
+        visibility = (existing or {}).get("visibility") or ("everyone" if is_admin else "private")
     documents = parsed["documents"]
     if not documents:
         raise _bad("bad_file", "No rows with values were found.")
@@ -799,8 +828,9 @@ def import_file(filename, content, actor, name=None, label=None, description="",
                 "columns": [{"name": c["name"], "type": c["type"]} for c in parsed["columns"]],
                 "rows": total,
                 "quality": parsed["quality"],
-                "uploaded_by": actor["username"],
+                "uploaded_by": (existing or {}).get("uploaded_by") or actor["username"],
                 "uploaded_at": now,
+                "visibility": visibility,
             },
             "$setOnInsert": {"name": name, "created_at": now},
         },
@@ -815,6 +845,7 @@ def import_file(filename, content, actor, name=None, label=None, description="",
     if clean_tags:
         project_store.catalog_meta.update_one({"_id": name}, {"$set": {"tags": clean_tags}}, upsert=True)
     clear_schema_cache()
+    invalidate_project_cache()
     if target_project:
         project_store.assign(target_project["_id"], [name])
     _audit(actor, "dataset.upload", name,
@@ -832,44 +863,55 @@ def import_file(filename, content, actor, name=None, label=None, description="",
         "mode": mode,
         "temporary": temporary,
         "expires_hours": TEMPORARY_HOURS if temporary else None,
+        "visibility": visibility,
     }
 
 
 class DatasetPatch(BaseModel):
     label: str | None = Field(default=None, max_length=80)
     description: str | None = Field(default=None, max_length=500)
+    visibility: str | None = Field(default=None, pattern="^(private|everyone)$")
 
 
-def _uploaded(name):
+def _uploaded(name, user=None):
+    """The upload record, if ``user`` may manage it (404 hides others' private data)."""
+
     doc = datasets.find_one({"name": name})
     if not doc:
+        raise _bad("not_found", "Only uploaded datasets can be changed here.", 404)
+    if user is not None and not can_manage(user, doc):
+        if name in project_store.allowed_collections(user):
+            raise _bad("forbidden", "Only the owner or an administrator can change this dataset.", 403)
         raise _bad("not_found", "Only uploaded datasets can be changed here.", 404)
     return doc
 
 
 @router.patch("/{name}")
-def update_dataset(name: str, payload: DatasetPatch, admin=Depends(require_admin)):
-    _uploaded(name)
+def update_dataset(name: str, payload: DatasetPatch, admin=Depends(require_member)):
+    _uploaded(name, admin)
     changes = {key: value.strip() for key, value in payload.model_dump(exclude_none=True).items()}
     if changes:
         datasets.update_one({"name": name}, {"$set": changes})
+        if "visibility" in changes:
+            invalidate_project_cache()
+            clear_schema_cache()
         _audit(admin, "dataset.update", name, changes)
     return {"name": name, "dataset": _public_meta(datasets.find_one({"name": name}))}
 
 
 @router.post("/{name}/keep")
-def keep_dataset(name: str, admin=Depends(require_admin)):
+def keep_dataset(name: str, admin=Depends(require_member)):
     """Turn a "use without saving" upload into a saved dataset."""
 
-    _uploaded(name)
+    _uploaded(name, admin)
     datasets.update_one({"name": name}, {"$unset": {"temporary": "", "expires_at": ""}})
     _audit(admin, "dataset.keep", name, {})
     return {"name": name, "dataset": _public_meta(datasets.find_one({"name": name}))}
 
 
 @router.delete("/{name}")
-def delete_dataset(name: str, admin=Depends(require_admin)):
-    doc = _uploaded(name)
+def delete_dataset(name: str, admin=Depends(require_member)):
+    doc = _uploaded(name, admin)
     db[name].drop()
     datasets.delete_one({"name": name})
     project_store.projects.update_many({}, {"$pull": {"datasets": name}})

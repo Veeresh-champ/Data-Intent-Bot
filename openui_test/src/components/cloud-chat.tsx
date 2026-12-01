@@ -27,6 +27,7 @@ import { IntegrationsPage } from "@/components/tools/integrations-page";
 import { AgentConnectionsPage } from "@/components/tools/agent-connections-page";
 import { AnalyticsLabPage } from "@/components/tools/analytics-lab-page";
 import { CatalogPage } from "@/components/tools/catalog-page";
+import { DataExplorerPage } from "@/components/tools/data-explorer-page";
 import { GeoExplorerPage } from "@/components/tools/geo-explorer-page";
 import { InsightsPage } from "@/components/tools/project-dashboard";
 import { PromptsPage } from "@/components/tools/prompts-page";
@@ -208,6 +209,9 @@ export default function CloudChat() {
           <AgentInterface.Route path={TOOL_ROUTES.search}>
             <SearchPage />
           </AgentInterface.Route>
+          <AgentInterface.Route path={TOOL_ROUTES.explorer}>
+            <DataExplorerPage username={user?.username ?? ""} />
+          </AgentInterface.Route>
           <AgentInterface.Route path={TOOL_ROUTES.lab}>
             <AnalyticsLabPage />
           </AgentInterface.Route>
@@ -273,7 +277,7 @@ export default function CloudChat() {
           />
 
           <VoiceDock />
-          <ChatFileDrop enabled={user?.role === "admin"} />
+          <ChatFileDrop enabled={Boolean(user)} />
         </AgentInterface>
       </div>
     </div>

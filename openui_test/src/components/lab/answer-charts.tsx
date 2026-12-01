@@ -3,6 +3,7 @@
 import { useMemo, useRef, useState } from "react";
 import { area, curveMonotoneX, line } from "d3-shape";
 import { scaleLinear, scaleLog } from "d3-scale";
+import { hierarchy, treemap } from "d3-hierarchy";
 import {
   ArrowDownRight,
   Download,
@@ -19,6 +20,7 @@ import {
 
 import { CountUp, fmt, series, shade, Tip, useReveal, type AnyFormat } from "@/components/lab/shared";
 import { csvCell } from "@/lib/csv";
+import { ChartImageExport } from "@/components/chart-export";
 
 /**
  * Charts for the `visual_analysis` tool result (backend/analytics.py
@@ -46,7 +48,17 @@ export type AnswerChart =
       points: { label: string; x: number; y: number }[];
     }
   | { kind: "compare"; title: string; baseline_label?: string; rows: { label: string; value: number; baseline: number; format: AnyFormat }[] }
-  | { kind: "pareto"; title: string; curve: { x: number; y: number }[]; share_for_80: number; top10_share: number; gini: number };
+  | { kind: "pareto"; title: string; curve: { x: number; y: number }[]; share_for_80: number; top10_share: number; gini: number }
+  | { kind: "treemap"; title: string; format: AnyFormat; rows: Row[] }
+  | {
+      kind: "distribution";
+      title: string;
+      format: AnyFormat;
+      n: number;
+      outliers: number;
+      bins: { from: number; to: number; count: number }[];
+      box: { min: number; q1: number; median: number; q3: number; max: number; mean: number; whisker_low: number; whisker_high: number };
+    };
 
 export type AnswerInsight = { kind: string; title: string; value: string; detail: string };
 export type VisualAnalysis = {
@@ -475,6 +487,108 @@ function Pareto({ chart, visible }: { chart: Extract<AnswerChart, { kind: "paret
   );
 }
 
+/** Share of total for many groups: every rectangle's area is its value. */
+function Treemap({ chart, visible }: { chart: Extract<AnswerChart, { kind: "treemap" }>; visible: boolean }) {
+  const w = 640;
+  const h = 300;
+  const [hover, setHover] = useState<number | null>(null);
+  const total = chart.rows.reduce((sum, r) => sum + r.value, 0) || 1;
+  type Node = { label?: string; value?: number; children?: Row[] };
+  const root = treemap<Node>().size([w, h]).paddingInner(2).round(true)(
+    hierarchy<Node>({ children: chart.rows }).sum((d) => d.value ?? 0).sort((a, b) => (b.value ?? 0) - (a.value ?? 0)),
+  );
+  const leaves = root.leaves();
+  const tip = hover !== null ? leaves[hover] : null;
+  return (
+    <div className="lab-chart">
+      <svg viewBox={`0 0 ${w} ${h}`} className={`lab-svg lab-treemap ${visible ? "is-in" : ""}`} role="img" aria-label={`Treemap of ${chart.rows.length} groups`}>
+        {leaves.map((leaf, i) => {
+          const width = leaf.x1 - leaf.x0;
+          const height = leaf.y1 - leaf.y0;
+          const share = (leaf.value ?? 0) / total;
+          return (
+            <g key={`${leaf.data.label}-${i}`} transform={`translate(${leaf.x0},${leaf.y0})`} style={{ transitionDelay: `${i * 25}ms` }}
+               className="lab-treemap__cell" tabIndex={0} onMouseEnter={() => setHover(i)} onMouseLeave={() => setHover(null)}
+               onFocus={() => setHover(i)} onBlur={() => setHover(null)}>
+              <rect width={width} height={height} rx={4} fill={series(i)} opacity={hover === null || hover === i ? 0.9 : 0.45} />
+              {width > 60 && height > 30 && (
+                <>
+                  <text x={8} y={18} className="lab-treemap__label">{String(leaf.data.label).slice(0, Math.floor(width / 7))}</text>
+                  <text x={8} y={34} className="lab-treemap__value">{(share * 100).toFixed(share < 0.1 ? 1 : 0)}%</text>
+                </>
+              )}
+              <title>{`${leaf.data.label}: ${fmt(leaf.value ?? 0, chart.format)} (${(share * 100).toFixed(1)}%)`}</title>
+            </g>
+          );
+        })}
+      </svg>
+      {tip && (
+        <Tip x={((tip.x0 + tip.x1) / 2 / w) * 100} y={(tip.y0 / h) * 100}>
+          <b>{tip.data.label}</b> {fmt(tip.value ?? 0, chart.format)} · {(((tip.value ?? 0) / total) * 100).toFixed(1)}%
+        </Tip>
+      )}
+    </div>
+  );
+}
+
+/** Histogram with a box-plot strip: shape, middle 50%, median, mean and outliers. */
+function Distribution({ chart, visible }: { chart: Extract<AnswerChart, { kind: "distribution" }>; visible: boolean }) {
+  const w = 640;
+  const h = 250;
+  const pad = { top: 10, right: 14, bottom: 56, left: 40 };
+  const lo = chart.bins[0]?.from ?? chart.box.min;
+  const hi = chart.bins[chart.bins.length - 1]?.to ?? chart.box.max;
+  const x = scaleLinear().domain([lo, hi]).range([pad.left, w - pad.right]);
+  const maxCount = Math.max(1, ...chart.bins.map((b) => b.count));
+  const y = scaleLinear().domain([0, maxCount]).range([h - pad.bottom, pad.top]);
+  const boxY = h - 26;
+  const [hover, setHover] = useState<number | null>(null);
+  const b = chart.box;
+  const active = hover !== null ? chart.bins[hover] : null;
+  return (
+    <div className="lab-chart">
+      <svg viewBox={`0 0 ${w} ${h}`} className={`lab-svg lab-dist ${visible ? "is-in" : ""}`} role="img"
+           aria-label={`Median ${fmt(b.median, chart.format)}, middle half ${fmt(b.q1, chart.format)} to ${fmt(b.q3, chart.format)}`}>
+        {[0, 0.5, 1].map((t) => (
+          <g key={t}>
+            <line x1={pad.left} x2={w - pad.right} y1={y(maxCount * t)} y2={y(maxCount * t)} className="lab-gridline" />
+            <text x={pad.left - 6} y={y(maxCount * t) + 4} textAnchor="end" className="lab-axis">{Math.round(maxCount * t)}</text>
+          </g>
+        ))}
+        {chart.bins.map((bin, i) => (
+          <rect key={i} x={x(bin.from) + 1} y={y(bin.count)} width={Math.max(1, x(bin.to) - x(bin.from) - 2)}
+                height={h - pad.bottom - y(bin.count)} rx={3} className="lab-dist__bar" style={{ transitionDelay: `${i * 35}ms` }}
+                tabIndex={0} data-active={hover === i} onMouseEnter={() => setHover(i)} onMouseLeave={() => setHover(null)}
+                onFocus={() => setHover(i)} onBlur={() => setHover(null)}>
+            <title>{`${fmt(bin.from, chart.format)} – ${fmt(bin.to, chart.format)}: ${bin.count} rows`}</title>
+          </rect>
+        ))}
+        <g className="lab-dist__box">
+          <line x1={x(b.whisker_low)} x2={x(b.whisker_high)} y1={boxY} y2={boxY} />
+          <line x1={x(b.whisker_low)} x2={x(b.whisker_low)} y1={boxY - 6} y2={boxY + 6} />
+          <line x1={x(b.whisker_high)} x2={x(b.whisker_high)} y1={boxY - 6} y2={boxY + 6} />
+          <rect x={x(b.q1)} y={boxY - 9} width={Math.max(2, x(b.q3) - x(b.q1))} height={18} rx={4} />
+          <line className="lab-dist__median" x1={x(b.median)} x2={x(b.median)} y1={boxY - 9} y2={boxY + 9} />
+          <circle className="lab-dist__mean" cx={x(b.mean)} cy={boxY} r={3.5}><title>{`mean ${fmt(b.mean, chart.format)}`}</title></circle>
+        </g>
+        <text x={pad.left} y={h - 4} className="lab-axis">{fmt(lo, chart.format)}</text>
+        <text x={w - pad.right} y={h - 4} textAnchor="end" className="lab-axis">{fmt(hi, chart.format)}</text>
+      </svg>
+      {active && (
+        <Tip x={(x((active.from + active.to) / 2) / w) * 100} y={(y(active.count) / h) * 100}>
+          <b>{fmt(active.from, chart.format)} – {fmt(active.to, chart.format)}</b> {active.count} rows
+        </Tip>
+      )}
+      <div className="lab-legend">
+        <span>Median <b>{fmt(b.median, chart.format)}</b></span>
+        <span>Middle 50% <b>{fmt(b.q1, chart.format)} – {fmt(b.q3, chart.format)}</b></span>
+        <span>Mean <b>{fmt(b.mean, chart.format)}</b></span>
+        <span>Outliers <b>{chart.outliers}</b> of {chart.n}</span>
+      </div>
+    </div>
+  );
+}
+
 function ChartBody({ chart, visible }: { chart: AnswerChart; visible: boolean }) {
   switch (chart.kind) {
     case "bars":
@@ -491,10 +605,16 @@ function ChartBody({ chart, visible }: { chart: AnswerChart; visible: boolean })
       return <Compare chart={chart} visible={visible} />;
     case "pareto":
       return <Pareto chart={chart} visible={visible} />;
+    case "treemap":
+      return <Treemap chart={chart} visible={visible} />;
+    case "distribution":
+      return <Distribution chart={chart} visible={visible} />;
+    default:
+      return null;
   }
 }
 
-const WIDE = new Set(["trend", "scatter", "heatmap"]);
+const WIDE = new Set(["trend", "scatter", "heatmap", "treemap", "distribution"]);
 
 /** The numbers behind a chart as CSV rows (header first). */
 function chartRows(chart: AnswerChart): (string | number)[][] {
@@ -512,6 +632,12 @@ function chartRows(chart: AnswerChart): (string | number)[][] {
       return [["measure", "value", chart.baseline_label ?? "average"], ...chart.rows.map((r) => [r.label, r.value, r.baseline])];
     case "pareto":
       return [["share_of_groups", "share_of_total"], ...chart.curve.map((c) => [c.x, c.y])];
+    case "treemap":
+      return [["label", "value"], ...chart.rows.map((r) => [r.label, r.value])];
+    case "distribution":
+      return [["from", "to", "count"], ...chart.bins.map((b) => [b.from, b.to, b.count])];
+    default:
+      return [];
   }
 }
 
@@ -569,6 +695,7 @@ export function VisualAnalysisView({ data, compact = false, actions }: { data: V
                 <button type="button" className="lab-icon-button" onClick={() => downloadCsv(chart)} title="Download the data as CSV" aria-label={`Download ${chart.title} as CSV`}>
                   <Download size={13} />
                 </button>
+                <ChartImageExport title={chart.title} containerSelector="figure" className="lab-icon-button" size={13} />
               </figcaption>
               <ChartBody chart={chart} visible={visible} />
             </figure>

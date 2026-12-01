@@ -10,7 +10,8 @@ import { notifyProjectsChanged, type QualityReport } from "@/lib/project";
  * Excel / CSV -> dataset, in three steps: pick or drop a file, check the
  * detected columns and first rows (POST /api/catalog/preview), then import
  * it (POST /api/catalog/upload). Used by the Data catalog page and by the
- * drag-and-drop overlay on the chat. Admins only (the API enforces it).
+ * drag-and-drop overlay on the chat. Any signed-in user; uploads are private
+ * to the uploader unless "Everyone" is chosen (the API enforces ownership).
  */
 
 type Column = { name: string; original: string; type: string; filled: number; derived_from?: string };
@@ -36,6 +37,7 @@ export type UploadResult = {
   quality?: QualityReport;
   temporary?: boolean;
   expires_hours?: number | null;
+  visibility?: "private" | "everyone";
 };
 
 /** The data-quality report shown before (and after) an import. Nothing in it changes the data. */
@@ -94,6 +96,7 @@ export function DatasetUpload({
   onCancel,
   project: initialProject = "",
   projects = [],
+  defaultVisibility,
 }: {
   initialFile?: File | null;
   onDone?: (result: UploadResult) => void;
@@ -102,8 +105,11 @@ export function DatasetUpload({
   /** Project the dataset goes into ("" = unassigned). */
   project?: string;
   projects?: { id: string; name: string }[];
+  /** Who sees the new dataset. Defaults: the admin catalog shares, everyone else keeps it private. */
+  defaultVisibility?: "private" | "everyone";
 }) {
   const [project, setProject] = useState(initialProject);
+  const [visibility, setVisibility] = useState<"private" | "everyone">(defaultVisibility ?? (projects.length ? "everyone" : "private"));
   const [tags, setTags] = useState("");
   const [file, setFile] = useState<File | null>(initialFile ?? null);
   const [preview, setPreview] = useState<Preview | null>(null);
@@ -162,7 +168,7 @@ export function DatasetUpload({
     try {
       const response = await authFetch("/api/catalog/upload", {
         method: "POST",
-        body: form(file, { name, label, description, sheet, mode, project, tags, temporary: temporary ? "true" : undefined }),
+        body: form(file, { name, label, description, sheet, mode, project, tags, visibility: project ? undefined : visibility, temporary: temporary ? "true" : undefined }),
       });
       if (!response.ok) throw new Error(await errorMessage(response, "The import failed."));
       const result = (await response.json()) as UploadResult;
@@ -196,7 +202,8 @@ export function DatasetUpload({
             <code>{done.name}</code>
             {done.project ? ` in project ${projects.find((p) => p.id === done.project)?.name ?? done.project}` : ""}. The chatbot can
             answer questions about it now.
-            {done.temporary && ` Not saved: it is deleted automatically after ${done.expires_hours ?? 24} hours unless you press Keep in the Data catalog.`}
+            {done.visibility === "private" && " Only you (and admins) can see it."}
+            {done.temporary && ` Not saved: it is deleted automatically after ${done.expires_hours ?? 24} hours unless you press Keep in the Data explorer.`}
           </p>
         </div>
         <div className="qc-upload__actions">
@@ -320,6 +327,15 @@ export function DatasetUpload({
                   {projects.map((p) => (
                     <option key={p.id} value={p.id}>{p.name}</option>
                   ))}
+                </select>
+              </label>
+            )}
+            {!project && (
+              <label className="qc-upload__field">
+                Who can see it
+                <select value={visibility} onChange={(e) => setVisibility(e.target.value as typeof visibility)}>
+                  <option value="private">Only me (and admins)</option>
+                  <option value="everyone">Everyone (read-only)</option>
                 </select>
               </label>
             )}

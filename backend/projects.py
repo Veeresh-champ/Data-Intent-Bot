@@ -8,7 +8,9 @@ all of it; the UI only reflects it.
 Rules (see ``allowed_collections``):
 
 * A dataset belongs to at most one project. Datasets in no project
-  ("Unassigned") stay readable by every signed-in user, as before projects.
+  ("Unassigned") stay readable by every signed-in user, as before projects,
+  except uploads marked ``visibility: private``: those are readable by their
+  owner and administrators only (``private_datasets_of_others``).
 * A project that is **off** is invisible to everyone: chat, dashboards,
   insights and opportunities all skip its datasets (``backend.db`` gate).
 * ``access == "members"`` limits a project to the listed usernames; admins
@@ -140,10 +142,27 @@ def allowed_collections(user, project_id=None):
         return every & set(project.get("datasets") or [])
 
     blocked = set()
+    assigned = set()
     for project in projects.find({}, {"datasets": 1, "access": 1, "members": 1}):
+        assigned.update(project.get("datasets") or [])
         if not can_use(user, project):
             blocked.update(project.get("datasets") or [])
-    return every - blocked
+    return every - blocked - (private_datasets_of_others(user) - assigned)
+
+
+def private_datasets_of_others(user):
+    """Uploads marked private by someone else (admins see everything).
+
+    A private upload is readable by its owner and administrators only. Once
+    an administrator puts it in a project, the project's access rules apply
+    instead. Datasets uploaded before visibility existed have no
+    ``visibility`` field and keep their old "everyone" behaviour.
+    """
+
+    if is_admin(user):
+        return set()
+    query = {"visibility": "private", "uploaded_by": {"$ne": (user or {}).get("username")}}
+    return {doc["name"] for doc in db["app_datasets"].find(query, {"name": 1})}
 
 
 def project_of(collection):

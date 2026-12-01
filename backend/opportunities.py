@@ -604,7 +604,9 @@ def match(request: MatchRequest, collections=None):
 
 _INTENT = re.compile(r"(opportunit|use[- ]?case|who should (we|i) (target|sell|pitch|call)|what should (we|i) do next|"
                      r"next best action|campaign|upsell|cross[- ]sell|pitch|prospect|lead list|ideal customer|"
-                     r"\bicp\b|renewal|payroll|whitespace|white space)", re.I)
+                     # Bare "renewal"/"payroll" are column words ("renewal date"), not intents.
+                     r"\bicp\b|pre[- ]?renewal|renewal (opportunit|campaign|play|risk)|"
+                     r"payroll (opportunit|prospect|lead)|whitespace|white space)", re.I)
 
 
 def is_opportunity_question(text):

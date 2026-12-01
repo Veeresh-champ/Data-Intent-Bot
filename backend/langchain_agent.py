@@ -7,7 +7,7 @@ from dotenv import load_dotenv
 from langchain_openai import ChatOpenAI
 from backend.langchain_tools import query_mongodb
 from backend.schema_discovery import get_schema
-from backend.config import openrouter_speed_options, settings
+from backend.config import openrouter_routing, openrouter_speed_options, settings
 from backend.geo import query_hints
 from backend.observability import record_llm
 
@@ -30,7 +30,7 @@ llm = ChatOpenAI(
     timeout=settings.llm_timeout_seconds,
     max_tokens=settings.query_max_tokens,
     max_retries=1,
-    extra_body=openrouter_speed_options() or None,
+    extra_body={**openrouter_speed_options(), **openrouter_routing(settings.agent_model)} or None,
 )
 
 # --------------------------------------------------

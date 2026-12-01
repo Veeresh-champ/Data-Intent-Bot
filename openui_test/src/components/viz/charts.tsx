@@ -10,6 +10,7 @@ import { Download, MessageSquarePlus, Table2 } from "lucide-react";
 import { ConcentrationRing, DotMatrix, GlobeView, Honeycomb, PackTree, ProgressRings, RadialTop, RangeCapsules, Wave } from "@/components/viz/studio";
 import { formatValue, type GeoPayload, type ValueFormat } from "@/lib/geo";
 import { csvCell } from "@/lib/csv";
+import { ChartImageExport } from "@/components/chart-export";
 
 /**
  * Charts for the auto-built dashboards (backend/dashboard.py) and the
@@ -488,6 +489,7 @@ export function ChartCard({ chart, onAsk }: { chart: ChartSpec; onAsk?: (prompt:
               </button>
             </>
           )}
+          {!table && <ChartImageExport title={chart.title} containerSelector="article" />}
           {onAsk && (
             <button type="button" className="qc-icon-button" title="Ask about this in chat" aria-label="Ask about this in chat"
                     onClick={() => onAsk(`Explain "${chart.title}" (${chart.subtitle ?? ""}) and what I should do about it`)}>

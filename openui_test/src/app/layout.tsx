@@ -11,6 +11,7 @@ import "./viz.css";
 import "./brand.css";
 import "./agents.css";
 import "./solid.css";
+import "./explorer.css";
 
 const sans = Manrope({
   subsets: ["latin"],
