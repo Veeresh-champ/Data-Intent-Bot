@@ -31,6 +31,7 @@ sample collections are protected.
 """
 
 import csv
+import hashlib
 import io
 import json
 import os
@@ -52,6 +53,8 @@ from backend.schema_discovery import clear_schema_cache, get_schema
 router = APIRouter(prefix="/api/catalog", tags=["catalog"])
 
 datasets = db["app_datasets"]
+# One record per import: version history, source file and content hash.
+versions = db["app_dataset_versions"]
 
 MAX_FILE_BYTES = 15 * 1024 * 1024
 MAX_ROWS = 100_000
@@ -73,6 +76,8 @@ FLOAT_RE = re.compile(r"^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$")
 
 def ensure_indexes():
     datasets.create_index("name", unique=True)
+    versions.create_index([("name", 1), ("version", -1)])
+    versions.create_index("content_sha256")
     purge_expired()
 
 
@@ -84,6 +89,7 @@ def purge_expired(now=None):
     for doc in datasets.find({"temporary": True, "expires_at": {"$lte": now}}, {"name": 1}):
         db[doc["name"]].drop()
         datasets.delete_one({"name": doc["name"]})
+        versions.delete_many({"name": doc["name"]})
         project_store.projects.update_many({}, {"$pull": {"datasets": doc["name"]}})
         project_store.catalog_meta.delete_one({"_id": doc["name"]})
         gone.append(doc["name"])
@@ -748,6 +754,7 @@ async def upload(
     tags: str = Form(""),
     temporary: bool = Form(False),
     visibility: str | None = Form(None),
+    allow_duplicate: bool = Form(False),
     admin=Depends(require_member),
 ):
     """Import one file (or sheet) as a queryable collection, optionally into a project.
@@ -759,11 +766,45 @@ async def upload(
     purge_expired()
     return import_file(file.filename, await _read(file), actor=admin, name=name, label=label,
                        description=description, sheet=sheet, mode=mode, project=project, tags=tags,
-                       temporary=temporary, visibility=visibility)
+                       temporary=temporary, visibility=visibility, allow_duplicate=allow_duplicate)
+
+
+def content_hash(content, sheet=None):
+    """Identity of an import: the file bytes plus the worksheet read from it."""
+
+    digest = hashlib.sha256(content)
+    digest.update(b"\x00sheet:" + (sheet or "").encode("utf-8"))
+    return digest.hexdigest()
+
+
+def _visible_to(actor, doc):
+    return can_manage(actor, doc) or doc.get("visibility") == "everyone"
+
+
+def find_duplicate(content_sha256, name, mode, actor):
+    """The dataset this exact content is already loaded into, if the actor can see it.
+
+    * create / replace: a live dataset whose current version has this content.
+    * append: any earlier import of this content into the same dataset
+      (appending the same file twice would double-count every row).
+    Datasets the actor may not see are ignored, so this never reveals them.
+    """
+
+    if mode == "append":
+        if versions.find_one({"name": name, "content_sha256": content_sha256}, {"_id": 1}):
+            return name
+        return None
+    for doc in datasets.find({"content_sha256": content_sha256}, {"name": 1, "uploaded_by": 1, "visibility": 1}):
+        if mode == "replace" and doc["name"] == name:
+            continue  # refreshing a dataset with the same file is harmless
+        if _visible_to(actor, doc):
+            return doc["name"]
+    return None
 
 
 def import_file(filename, content, actor, name=None, label=None, description="", sheet=None,
-                mode="create", project=None, tags="", temporary=False, visibility=None):
+                mode="create", project=None, tags="", temporary=False, visibility=None,
+                allow_duplicate=False):
     """Parse, validate and store one sheet. Shared by the upload API and scripts.
 
     Safe by construction: the target project and name are checked before
@@ -798,6 +839,15 @@ def import_file(filename, content, actor, name=None, label=None, description="",
     documents = parsed["documents"]
     if not documents:
         raise _bad("bad_file", "No rows with values were found.")
+    sha = content_hash(content, parsed["sheet"])
+    duplicate = None if allow_duplicate else find_duplicate(sha, name, mode, actor)
+    if duplicate:
+        message = (f"This file was already appended to '{duplicate}'. Appending it again would count every row twice."
+                   if mode == "append" else
+                   f"This exact file{' and sheet' if parsed['sheet'] else ''} is already loaded as '{duplicate}'.")
+        raise HTTPException(status_code=409, detail={
+            "code": "duplicate_import", "message": message + " Tick 'import anyway' to load it again.",
+            "dataset": duplicate})
 
     collection = db[name]
     if mode == "append":
@@ -816,6 +866,8 @@ def import_file(filename, content, actor, name=None, label=None, description="",
 
     now = datetime.now(timezone.utc)
     total = collection.count_documents({})
+    last = versions.find_one({"name": name}, {"version": 1}, sort=[("version", -1)])
+    version = ((last or {}).get("version") or ((existing or {}).get("version") or (1 if existing else 0))) + 1
     clean_label = (label or "").strip()[:80] or name.replace("_", " ").title()
     datasets.update_one(
         {"name": name},
@@ -831,6 +883,8 @@ def import_file(filename, content, actor, name=None, label=None, description="",
                 "uploaded_by": (existing or {}).get("uploaded_by") or actor["username"],
                 "uploaded_at": now,
                 "visibility": visibility,
+                "version": version,
+                "content_sha256": sha,
             },
             "$setOnInsert": {"name": name, "created_at": now},
         },
@@ -848,6 +902,12 @@ def import_file(filename, content, actor, name=None, label=None, description="",
     invalidate_project_cache()
     if target_project:
         project_store.assign(target_project["_id"], [name])
+    versions.insert_one({
+        "name": name, "version": version, "mode": mode, "content_sha256": sha,
+        "filename": filename, "sheet": parsed["sheet"], "rows_imported": len(documents), "rows_total": total,
+        "columns": [{"name": c["name"], "type": c["type"]} for c in parsed["columns"]],
+        "imported_by": actor["username"], "imported_at": now,
+    })
     _audit(actor, "dataset.upload", name,
            {"filename": filename, "sheet": parsed["sheet"], "rows": len(documents), "mode": mode,
             "columns": len(parsed["columns"]), "project": project, "tags": clean_tags, "temporary": temporary})
@@ -864,6 +924,8 @@ def import_file(filename, content, actor, name=None, label=None, description="",
         "temporary": temporary,
         "expires_hours": TEMPORARY_HOURS if temporary else None,
         "visibility": visibility,
+        "version": version,
+        "content_sha256": sha,
     }
 
 
@@ -909,11 +971,29 @@ def keep_dataset(name: str, admin=Depends(require_member)):
     return {"name": name, "dataset": _public_meta(datasets.find_one({"name": name}))}
 
 
+@router.get("/{name}/versions")
+def dataset_versions(name: str, user=Depends(require_member)):
+    """Import history of one dataset: every version, file, sheet, rows and who loaded it."""
+
+    doc = datasets.find_one({"name": name})
+    if not doc or not _visible_to(user, doc):
+        raise _bad("not_found", "Dataset not found.", 404)
+    history = []
+    for v in versions.find({"name": name}, {"_id": 0}).sort("version", -1).limit(100):
+        v["imported_at"] = _iso(v.get("imported_at"))
+        v["content_sha256"] = (v.get("content_sha256") or "")[:16]
+        v["columns"] = len(v.get("columns") or [])
+        history.append(v)
+    return {"name": name, "label": doc.get("label"), "current_version": doc.get("version") or 1,
+            "versions": history}
+
+
 @router.delete("/{name}")
 def delete_dataset(name: str, admin=Depends(require_member)):
     doc = _uploaded(name, admin)
     db[name].drop()
     datasets.delete_one({"name": name})
+    versions.delete_many({"name": name})
     project_store.projects.update_many({}, {"$pull": {"datasets": name}})
     project_store.catalog_meta.delete_one({"_id": name})
     invalidate_project_cache()

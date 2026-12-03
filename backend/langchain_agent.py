@@ -267,7 +267,7 @@ def is_database_question(question):
         that do not require the stored records.
     """
 
-    _, schema_text = get_schema_context()
+    schema, schema_text = get_schema_context()
 
     prompt = f"""
 You are the routing component of a chatbot connected to MongoDB.
@@ -371,10 +371,29 @@ User question:
         "salary",
     )
 
-    return any(
-        term in question_lower
-        for term in database_terms
-    )
+    if any(term in question_lower for term in database_terms):
+        return True
+    # Any uploaded dataset: words from its collection and column names count
+    # too, so a new dataset ("average yield per crop") is not missed.
+    return bool(_schema_words(schema) & set(re.findall(r"[a-z0-9]+", question_lower)))
+
+
+_STOP = {"name", "type", "date", "value", "data", "the", "and", "for", "with", "from", "code", "number", "count"}
+
+
+def _schema_words(schema):
+    words = set()
+    for collection, fields in (schema or {}).items():
+        for name in [collection, *(fields or {})]:
+            for part in re.split(r"[_.\s]+|(?<=[a-z])(?=[A-Z])", str(name)):
+                part = part.lower()
+                if len(part) > 3 and part not in _STOP:
+                    words.add(part)
+                    if part.endswith("s"):
+                        words.add(part[:-1])
+                    else:
+                        words.add(part + "s")
+    return words
 
 
 # --------------------------------------------------

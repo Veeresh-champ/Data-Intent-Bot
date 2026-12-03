@@ -1,7 +1,7 @@
 "use client";
 
 import { defineArtifactRenderer, useNav } from "@openuidev/react-ui";
-import { Database, ShieldCheck, Table2, TriangleAlert, Wand2 } from "lucide-react";
+import { BadgeCheck, Database, FileSpreadsheet, ShieldCheck, Table2, TriangleAlert, Wand2 } from "lucide-react";
 
 import { TOOL_ROUTES } from "@/components/app-sidebar";
 import { describeQuery } from "@/lib/query-describe";
@@ -31,7 +31,69 @@ type QueryResult = {
   preview?: Record<string, unknown>[];
   error?: string;
   field_fixes?: Record<string, string>;
+  provenance?: Provenance;
 };
+
+type ProvenanceDataset = {
+  name: string;
+  label: string;
+  version: number | null;
+  source: string;
+  filename?: string | null;
+  sheet?: string | null;
+  imported_by?: string | null;
+  imported_at?: string | null;
+  rows?: number | null;
+};
+
+type Provenance = {
+  trust: string;
+  trust_label: string;
+  datasets: ProvenanceDataset[];
+  columns: string[];
+  filters: unknown[];
+  calculation: string;
+  note: string;
+};
+
+/** Where an internal answer's numbers came from: dataset, version, file, columns, filters. */
+function ProvenancePanel({ data }: { data: Provenance }) {
+  return (
+    <section className="qi-prov" aria-label="Data sources">
+      <h3 className="qi-panel__subtitle">
+        <BadgeCheck size={14} /> Sources <span className="qr-badge qr-badge--verified">{data.trust_label}</span>
+      </h3>
+      <ul className="qi-prov__datasets">
+        {data.datasets.map((d) => (
+          <li key={d.name}>
+            <FileSpreadsheet size={14} />
+            <div>
+              <strong>{d.label}</strong> <code>{d.name}</code>
+              {d.version != null && <span className="qi-prov__ver">v{d.version}</span>}
+              <span className="qi-muted">
+                {" · "}
+                {d.source === "upload"
+                  ? [d.filename, d.sheet ? `sheet ${d.sheet}` : null, d.imported_by ? `imported by ${d.imported_by}` : null,
+                     d.imported_at ? new Date(d.imported_at).toLocaleString() : null].filter(Boolean).join(" · ")
+                  : "built-in collection"}
+                {typeof d.rows === "number" ? ` · ${d.rows.toLocaleString()} rows` : ""}
+              </span>
+            </div>
+          </li>
+        ))}
+      </ul>
+      {data.calculation && <p className="qi-prov__calc"><strong>Calculation:</strong> {data.calculation}</p>}
+      <p className="qi-columns">
+        <span>Filters</span>
+        {data.filters.length ? data.filters.map((f, i) => <code key={i}>{JSON.stringify(f)}</code>) : <em className="qi-muted">none (all records)</em>}
+      </p>
+      <p className="qi-prov__note">
+        <span className="qr-badge qr-badge--verified">Verified</span> numbers from this query ·{" "}
+        <span className="qr-badge qr-badge--ai">AI-written</span> wording around them. {data.note}
+      </p>
+    </section>
+  );
+}
 
 type QueryProps = { args: QueryArgs; result: QueryResult | null; streaming: boolean; id: string };
 
@@ -164,6 +226,7 @@ export const queryInspectorRenderer = defineArtifactRenderer<QueryProps>({
           {Object.entries(result.field_fixes).map(([from, to]) => <span key={from}><code>{from}</code> → <code>{to}</code></span>)}
         </p>
       )}
+      {result?.provenance && <ProvenancePanel data={result.provenance} />}
       <OpenInExplorer args={args} />
       <h3 className="qi-panel__subtitle">Executed query</h3>
       <pre className="qi-code">{JSON.stringify(args, null, 2)}</pre>
@@ -180,7 +243,14 @@ export const queryInspectorRenderer = defineArtifactRenderer<QueryProps>({
   icon: <Database size={16} />,
 });
 
-type RouteResult = { route?: string; confidence?: number; source?: string };
+type RouteResult = { route?: string; confidence?: number; source?: string; lane?: string; lane_reason?: string };
+
+const LANE_LABELS: Record<string, string> = {
+  internal: "internal data",
+  external: "web research",
+  hybrid: "internal data + web research",
+  general: "no data lane",
+};
 
 const ROUTE_LABELS: Record<string, string> = {
   database_query: "Database question",
@@ -202,6 +272,11 @@ export const routeRenderer = defineArtifactRenderer<{ result: RouteResult | null
             {" "}by {result.source === "jev" ? "Jev" : result.source}
             {typeof result.confidence === "number" ? ` · ${(result.confidence * 100).toFixed(0)}%` : ""}
           </span>
+          {result.lane && result.lane !== "general" && (
+            <span className={`qr-badge qr-badge--${result.lane === "internal" ? "verified" : "external"}`} title={result.lane_reason}>
+              {LANE_LABELS[result.lane] ?? result.lane}
+            </span>
+          )}
         </>
       ) : (
         "Routing…"

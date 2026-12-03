@@ -137,6 +137,21 @@ class Settings:
     max_question_chars: int = _int("MAX_QUESTION_CHARS", 2000)
     redact_pii: bool = _bool("REDACT_PII", True)
 
+    # External web research lane (backend/web_research.py). Never receives
+    # internal data; only the user's question goes to the search provider.
+    web_research_enabled: bool = _bool("WEB_RESEARCH_ENABLED", True)
+    # auto | tavily | brave | duckduckgo ("auto" = first configured, DuckDuckGo needs no key)
+    web_search_provider: str = os.getenv("WEB_SEARCH_PROVIDER", "auto").lower()
+    tavily_api_key: str = os.getenv("TAVILY_API_KEY", "")
+    brave_search_api_key: str = os.getenv("BRAVE_SEARCH_API_KEY", "")
+    web_max_sources: int = _int("WEB_MAX_SOURCES", 6)
+    web_pages_to_read: int = _int("WEB_PAGES_TO_READ", 3)
+    web_fetch_timeout_seconds: float = _float("WEB_FETCH_TIMEOUT_SECONDS", 8.0)
+    web_cache_seconds: int = _int("WEB_CACHE_SECONDS", 900)
+
+    # KPI monitors (backend/monitors.py): background check interval, 0 = only on demand
+    monitor_interval_minutes: int = _int("MONITOR_INTERVAL_MINUTES", 60)
+
     # Optional services
     graphiti_enabled: bool = _bool("GRAPHITI_ENABLED", False)
     neo4j_password: str = os.getenv("NEO4J_PASSWORD", "")
@@ -176,5 +191,5 @@ SEPARATE_DATASET_COLLECTIONS = frozenset({IBM_HR_COLLECTION})
 INTERNAL_COLLECTIONS = frozenset(
     {"app_users", "app_sessions", "chat_threads", "audit_log", "app_api_keys", "app_usage", "app_feedback",
      "app_artifacts", "app_datasets", "app_dataset_edits", "app_projects", "app_catalog_meta", "agent_query_log",
-     "security_log"}
+     "security_log", "app_dataset_versions", "app_monitors", "app_saved_questions"}
 )

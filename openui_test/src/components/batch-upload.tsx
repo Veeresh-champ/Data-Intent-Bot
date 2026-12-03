@@ -72,6 +72,7 @@ export function BatchUpload({
   const [items, setItems] = useState<Item[]>([]);
   const [scanning, setScanning] = useState(0);
   const [visibility, setVisibility] = useState<"private" | "everyone">("private");
+  const [allowDuplicates, setAllowDuplicates] = useState(false);
   const [running, setRunning] = useState(false);
   const [finished, setFinished] = useState<BatchResult[] | null>(null);
   const [skipped, setSkipped] = useState<string[]>([]);
@@ -140,6 +141,7 @@ export function BatchUpload({
           body: form(item.file, {
             name: item.name, sheet: item.sheet ?? undefined, visibility,
             mode: item.exists ? "replace" : "create",
+            allow_duplicate: allowDuplicates ? "true" : undefined,
             description: `Imported from ${item.path}${item.sheet && item.sheetCount > 1 ? `, sheet "${item.sheet}"` : ""}`,
           }),
         });
@@ -217,6 +219,10 @@ export function BatchUpload({
                 <Globe2 size={11} /> Everyone
               </button>
             </div>
+            <label className="qc-batch__dup">
+              <input type="checkbox" checked={allowDuplicates} onChange={(e) => setAllowDuplicates(e.target.checked)} />
+              Import files that are already loaded anyway
+            </label>
           </div>
 
           <div className="qc-batch__list" role="list">

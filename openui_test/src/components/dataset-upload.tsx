@@ -120,6 +120,8 @@ export function DatasetUpload({
   const [mode, setMode] = useState<"create" | "replace" | "append">("create");
   const [busy, setBusy] = useState<"" | "preview" | "upload">("");
   const [error, setError] = useState("");
+  // Set when the server says this exact file is already loaded (409 duplicate_import).
+  const [duplicate, setDuplicate] = useState<{ temporary: boolean } | null>(null);
   const [done, setDone] = useState<UploadResult | null>(null);
   const [dragging, setDragging] = useState(false);
   const input = useRef<HTMLInputElement>(null);
@@ -161,15 +163,23 @@ export function DatasetUpload({
   };
 
   /** temporary = "Use without saving": queryable now, deleted automatically after 24 hours. */
-  const upload = async (temporary: boolean) => {
+  const upload = async (temporary: boolean, allowDuplicate = false) => {
     if (!file) return;
     setBusy("upload");
     setError("");
+    setDuplicate(null);
     try {
       const response = await authFetch("/api/catalog/upload", {
         method: "POST",
-        body: form(file, { name, label, description, sheet, mode, project, tags, visibility: project ? undefined : visibility, temporary: temporary ? "true" : undefined }),
+        body: form(file, {
+          name, label, description, sheet, mode, project, tags, visibility: project ? undefined : visibility,
+          temporary: temporary ? "true" : undefined, allow_duplicate: allowDuplicate ? "true" : undefined,
+        }),
       });
+      if (response.status === 409) {
+        const body = await response.clone().json().catch(() => null);
+        if (body?.detail?.code === "duplicate_import") setDuplicate({ temporary });
+      }
       if (!response.ok) throw new Error(await errorMessage(response, "The import failed."));
       const result = (await response.json()) as UploadResult;
       setDone(result);
@@ -266,6 +276,15 @@ export function DatasetUpload({
       {error && (
         <p className="qc-upload__error" role="alert">
           {error}
+          {duplicate && (
+            <>
+              {" "}
+              <button type="button" className="qc-ghost-button" disabled={busy !== ""}
+                      onClick={() => void upload(duplicate.temporary, true)}>
+                Import anyway
+              </button>
+            </>
+          )}
         </p>
       )}
 

@@ -20,6 +20,7 @@ from backend.config import settings
 from backend.db import db, ping, project_scope
 from backend.guardrails import GuardrailViolation, check_question
 from backend import analytics, dashboard, hr_analytics, insights, project_lab
+from backend import auto_insights, monitors, saved_questions, web_research
 from backend.langchain_agent import run_langchain_agent
 from backend.jev_router import route_question
 from backend.observability import logger, metrics_snapshot
@@ -31,7 +32,9 @@ from backend.openui_validator import validate as validate_openui
 @asynccontextmanager
 async def lifespan(app):
     startup()
+    monitor_task = asyncio.create_task(monitors.background_loop())
     yield
+    monitor_task.cancel()
     executor.shutdown(wait=False, cancel_futures=True)
 
 
@@ -65,6 +68,8 @@ app.include_router(agent_api.router)
 app.include_router(agent_api.admin_router)
 app.include_router(a2a.router)
 app.include_router(agent_playground.router)
+app.include_router(monitors.router)
+app.include_router(saved_questions.router)
 
 executor = ThreadPoolExecutor(max_workers=4)
 
@@ -84,6 +89,8 @@ def startup():
         explorer.ensure_indexes()
         projects.ensure_indexes()
         agent_api.ensure_indexes()
+        monitors.ensure_indexes()
+        saved_questions.ensure_indexes()
         created = projects.bootstrap_defaults()
         if created:
             logger.info("Created %s default project(s) for the sample data", created)
@@ -379,6 +386,48 @@ async def analytics_dataset_lab(collection: str, project: str | None = None, use
     """Animated deep dive into one dataset (any kind: companies, employees, orders)."""
 
     return await _scoped(user, project, project_lab.dataset_lab, collection)
+
+
+@app.get("/api/insights/auto")
+async def automatic_insights(collection: str, project: str | None = None, user=Depends(require_user)):
+    """Ranked insights discovered from every record of one dataset the user may read."""
+
+    allowed = await asyncio.to_thread(projects.allowed_collections, user, project or None)
+    if collection not in allowed:
+        raise HTTPException(status_code=404, detail={"code": "not_available",
+                                                     "message": "This dataset is not available to you."})
+    with project_scope(allowed):
+        return await asyncio.to_thread(_data_call, auto_insights.analyze, collection)
+
+
+@app.get("/api/research/status")
+async def research_status(user=Depends(require_user)):
+    """Whether the external web research lane is available (no secrets)."""
+
+    return web_research.status()
+
+
+@app.post("/api/research")
+async def research(request: Request, user=Depends(require_user)):
+    """External web research on its own: cited findings, never internal data."""
+
+    check_rate_limit(user)
+    try:
+        body = await request.json()
+    except Exception:  # noqa: BLE001
+        body = {}
+    question = str((body or {}).get("question") or "").strip()
+    if not question:
+        raise HTTPException(status_code=400, detail={"code": "bad_request", "message": "question is required."})
+    try:
+        question = check_question(question)
+        return await asyncio.to_thread(web_research.research, question)
+    except GuardrailViolation as violation:
+        raise HTTPException(status_code=400, detail={"code": violation.code, "message": violation.message})
+    except web_research.ResearchBlocked as blocked:
+        raise HTTPException(status_code=400, detail={"code": "pii_blocked", "message": str(blocked)})
+    except web_research.ResearchUnavailable as unavailable:
+        raise HTTPException(status_code=503, detail={"code": "research_unavailable", "message": str(unavailable)})
 
 
 @app.get("/api/dashboard")

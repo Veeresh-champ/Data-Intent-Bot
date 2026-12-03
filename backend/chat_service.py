@@ -18,7 +18,7 @@ import json
 import time
 import uuid
 
-from backend import account, artifacts, langchain_agent, opportunities, report_artifact
+from backend import account, artifacts, lane_planner, langchain_agent, opportunities, provenance, report_artifact, value_check, web_research
 from backend.analytics import answer_analysis
 from backend.config import settings
 from backend.db import reset_scope, set_scope
@@ -40,6 +40,7 @@ from backend.openui_engine import (
     opportunity_messages,
     repair_messages,
     stream_openui,
+    web_research_ui,
     wrap_prose,
 )
 from backend.schema_discovery import get_schema
@@ -351,16 +352,72 @@ class ChatRun:
                 return
 
         route, route_info = await self.route(question)
-        self.trace.route = route
+        try:
+            schema = await asyncio.to_thread(get_schema)
+        except Exception:  # noqa: BLE001 - MongoDB unavailable
+            schema = None
+        # Which lane(s): internal data, external web research, or both
+        # (kept strictly separate; see backend/lane_planner.py).
+        decision = lane_planner.plan(question, schema, route)
+        if decision["lane"] in {"external", "hybrid"} and not web_research.status()["enabled"]:
+            decision = {**decision, "web_unavailable": True}
+        route_info = {**route_info, "lane": decision["lane"], "lane_reason": decision["reason"],
+                      "external_signals": decision["external"], "internal_signals": decision["internal"]}
+        self.trace.route = route if decision["lane"] not in {"external", "hybrid"} else f"{route}+{decision['lane']}"
         for event in self.tool_events("route_question", {"question": question}, route_info):
             yield event
 
-        if route == "database_query":
+        lane = decision["lane"]
+        if lane == "hybrid":
+            async for event in self.database_answer(question, history):
+                yield event
+            for event in await self.research_events(question, section="hybrid"):
+                yield event
+        elif lane == "external":
+            async for event in self.research_answer(question, history):
+                yield event
+        elif route == "database_query":
             async for event in self.database_answer(question, history):
                 yield event
         else:
             async for event in self.general_answer(question, history, browser=route == "browser_task"):
                 yield event
+
+    async def research_events(self, question, section="external"):
+        """The external web research section as a ``web_research`` tool card.
+
+        Never mixed into the internal answer: the card is labelled as
+        external published information and carries its own citations.
+        """
+
+        started = time.perf_counter()
+        try:
+            payload = await asyncio.to_thread(web_research.research, question)
+            payload = {**payload, "section": section}
+        except web_research.ResearchBlocked as blocked:
+            payload = {"lane": "external", "trust": "external", "section": section, "error": str(blocked),
+                       "blocked": True, "findings": [], "sources": []}
+        except web_research.ResearchUnavailable as unavailable:
+            payload = {"lane": "external", "trust": "external", "section": section, "error": str(unavailable),
+                       "findings": [], "sources": []}
+        except Exception as error:  # noqa: BLE001 - the internal answer must never fail because of the web
+            logger.warning("web research failed", exc_info=True)
+            payload = {"lane": "external", "trust": "external", "section": section,
+                       "error": f"Web research failed ({type(error).__name__}).", "findings": [], "sources": []}
+        record_span("web research", time.perf_counter() - started, kind="tool",
+                    ok=not payload.get("error"), findings=len(payload.get("findings") or []))
+        return self.tool_events("web_research", {"question": question, "section": section}, payload)
+
+    async def research_answer(self, question, history):
+        """External-only questions: cited web findings, no internal data."""
+
+        events = await self.research_events(question, section="external")
+        for event in events:
+            yield event
+        payload = self.tool_results[-1][2]
+        yield self.text_start()
+        yield self.text(web_research_ui(payload))
+        yield self.text_end()
 
     async def route(self, question):
         """Jev first; LangChain classifier when Jev is unsure or unavailable."""
@@ -418,8 +475,10 @@ class ChatRun:
         scope_key = ",".join(sorted(self.scope)) if self.scope is not None else "*"
         cache_key = f"{scope_key}|" + " ".join(query_question.lower().split())
         cached = _cached_query(cache_key)
+        value_fixes, unmatched = [], []
         if cached is not None:
             try:
+                cached, value_fixes, unmatched = await asyncio.to_thread(value_check.check, cached)
                 result = await asyncio.to_thread(langchain_agent.execute_mongodb_query, cached)
                 query = cached
             except Exception:  # noqa: BLE001 - schema changed; regenerate below
@@ -450,6 +509,8 @@ class ChatRun:
             # near-miss field names); the validator still has the final say.
             query = await asyncio.to_thread(normalize_query, query)
             field_fixes = query.pop("_field_fixes", None) if isinstance(query, dict) else None
+            # Filter values must exist in the data ("delivered" vs "Delivered").
+            query, value_fixes, unmatched = await asyncio.to_thread(value_check.check, query)
             try:
                 result = await asyncio.to_thread(langchain_agent.execute_mongodb_query, query)
                 _remember_query(cache_key, query)
@@ -516,7 +577,29 @@ class ChatRun:
             yield self.text_end()
             return
 
+        if unmatched and value_check.is_empty_result(query, result):
+            # Zero because a filter value is not in the data: say so, never state "0".
+            self.trace.status = "filter_value_not_found"
+            for event in self.tool_events("query_mongodb", query, {
+                    "ok": True, "rows_returned": len(result), "preview": result[:5],
+                    "unmatched_values": unmatched, "latency_ms": round(latency * 1000)}):
+                yield event
+            yield self.text_start()
+            yield self.text(fallback_message_ui(
+                "That value is not in the data",
+                "The query matched nothing because " + value_check.unmatched_message(unmatched)
+                + " Ask again with one of the values that exist.",
+                "info",
+            ))
+            yield self.text_end()
+            return
+
         truncated = len(result) >= settings.max_result_rows
+        try:
+            source = await asyncio.to_thread(provenance.build, query, len(result), truncated)
+        except Exception:  # noqa: BLE001 - provenance is reporting, never blocks an answer
+            logger.warning("provenance failed", exc_info=True)
+            source = None
         for event in self.tool_events(
             "query_mongodb",
             query,
@@ -527,6 +610,8 @@ class ChatRun:
                 "latency_ms": round(latency * 1000),
                 "preview": result[:25],
                 **({"field_fixes": field_fixes} if field_fixes else {}),
+                **({"value_fixes": value_fixes} if value_fixes else {}),
+                **({"provenance": source} if source else {}),
             },
         ):
             yield event

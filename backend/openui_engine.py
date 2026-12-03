@@ -507,6 +507,48 @@ def fallback_message_ui(title, message, variant="info", body=None):
     return "\n".join([f"root = Card([{', '.join(children)}])"] + lines) + "\n"
 
 
+def web_research_ui(payload):
+    """External research answer: cited findings, clearly labelled as not internal data.
+
+    Built deterministically from the verified findings (no LLM call), so the
+    text shown is exactly what passed the citation and number checks.
+    """
+
+    if payload.get("error"):
+        return fallback_message_ui(
+            "External research unavailable",
+            payload["error"] + " Internal data questions still work.",
+            "warning",
+        )
+    sources = {s["id"]: s for s in payload.get("sources") or []}
+    findings = payload.get("findings") or []
+    if not findings:
+        return fallback_message_ui(
+            "No verifiable findings",
+            "The web sources found did not support a cited answer, so nothing is stated. "
+            "Try a more specific question.",
+            "info",
+        )
+
+    def cite(ids):
+        return " ".join(f"[[{i}]]({sources[i]['url']})" for i in ids if i in sources and
+                        str(sources[i].get("url", "")).startswith("https://"))
+
+    lines = [f"- {f['text']} {cite(f['sources'])}".rstrip() for f in findings]
+    if payload.get("gaps"):
+        lines.append(f"\n**Not covered by the sources:** {payload['gaps']}")
+    listed = [f"{s['id']}. [{s['title'][:90]}]({s['url']}) · {s['domain']}" for s in sources.values()
+              if str(s.get("url", "")).startswith("https://")]
+    if listed:
+        lines.append("\n**Sources**\n" + "\n".join(listed))
+    body = "\n".join(lines)
+    return (
+        "root = Card([wr_notice, wr_body])\n"
+        f"wr_notice = Callout(\"info\", \"External research · not internal company data\", {lit(payload.get('disclaimer') or '')})\n"
+        f"wr_body = MarkDownRenderer({lit(body[:7000])}, \"clear\")\n"
+    )
+
+
 def wrap_prose(prose):
     """Present plain-text model output safely when no UI was produced."""
 

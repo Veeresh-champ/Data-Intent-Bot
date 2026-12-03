@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { BarChart3, Database, FileBarChart, Globe2, LogOut, Moon, Sun } from "lucide-react";
+import { BarChart3, Database, FileBarChart, Globe, Globe2, LogOut, Moon, Sun } from "lucide-react";
 import {
   AgentInterface,
   agUIAdapter,
@@ -10,12 +10,16 @@ import {
   restStorage,
   useSystemThemeMode,
   type ModelOption,
+  type PromptTemplate,
 } from "@openuidev/react-ui";
 import type { ArtifactCategory } from "@openuidev/react-headless";
 import { openuiChatLibrary } from "@openuidev/react-ui/genui-lib";
 
 import { dataInsightsRenderer, geoMapRenderer, opportunitiesRenderer, visualAnalysisRenderer } from "@/components/analysis-renderers";
 import { reportRenderer } from "@/components/report-artifact";
+import { webResearchRenderer } from "@/components/research-card";
+import { AutoInsightsPage } from "@/components/tools/auto-insights-page";
+import { MonitorsPage } from "@/components/tools/monitors-page";
 import { OpportunitiesPage } from "@/components/tools/opportunities-page";
 import { QueryableAssistantMessage } from "@/components/assistant-message";
 import { renderSidebar, SettingsButton, TOOL_ROUTES } from "@/components/app-sidebar";
@@ -44,7 +48,7 @@ import { BRAND_LOGOS, PROMPT_TEMPLATES, STARTERS } from "@/lib/starters";
 const MODEL_STORAGE_KEY = "queryable-chat-model";
 
 // Captured once at mount by ChatProvider, so it must be a stable module constant.
-const artifactRenderers = [reportRenderer, ...queryRenderers, geoMapRenderer, visualAnalysisRenderer, dataInsightsRenderer, opportunitiesRenderer];
+const artifactRenderers = [reportRenderer, ...queryRenderers, geoMapRenderer, visualAnalysisRenderer, dataInsightsRenderer, opportunitiesRenderer, webResearchRenderer];
 // Sidebar "Artifacts" library: each category is one nav item and one section
 // of the per-conversation workspace rail. Types match the renderers above and
 // backend/artifacts.py TOOL_TYPES.
@@ -52,6 +56,7 @@ const artifactCategories: ArtifactCategory[] = [
   { name: "Reports", filter: { type: ["qc_report"] }, icon: <FileBarChart size={16} /> },
   { name: "Charts & insights", filter: { type: ["qc_visual_analysis", "qc_data_insights"] }, icon: <BarChart3 size={16} /> },
   { name: "Maps", filter: { type: ["qc_geo_map"] }, icon: <Globe2 size={16} /> },
+  { name: "Web research", filter: { type: ["qc_web_research"] }, icon: <Globe size={16} /> },
   { name: "Queries", filter: { type: ["qc_mongodb_query"] }, icon: <Database size={16} /> },
 ];
 const labels = { defaultCategory: "Artifacts", workspaceToggle: "Artifacts in this chat" };
@@ -128,6 +133,34 @@ export default function CloudChat() {
     };
   }, []);
 
+  // Welcome-screen questions built from the columns of the datasets this user
+  // can read (any upload works); the sample-data templates are the fallback.
+  const [templates, setTemplates] = useState<PromptTemplate[]>(PROMPT_TEMPLATES);
+  const [starters, setStarters] = useState(STARTERS);
+  useEffect(() => {
+    if (!user) return;
+    let cancelled = false;
+    void (async () => {
+      const response = await authFetch("/api/saved-questions/suggestions");
+      if (!response.ok || cancelled) return;
+      const data = (await response.json()) as { groups: { dataset: string; label: string; questions: string[] }[] };
+      if (!data.groups.length || cancelled) return;
+      setStarters(data.groups.slice(0, 4).map((group) => {
+        const q = group.questions[1] ?? group.questions[0];
+        return { displayText: q, prompt: q, icon: <BarChart3 size={14} /> };
+      }));
+      setTemplates(data.groups.slice(0, 6).map((group) => ({
+        displayText: group.label,
+        prompt: "",
+        icon: <Database size={16} />,
+        completions: group.questions.map((q) => ({ displayText: q, prompt: q, icon: <></> })),
+      })));
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [user]);
+
   const chooseModel = (model: string) => setSavedModel(model);
 
   const llm = useMemo(
@@ -201,7 +234,7 @@ export default function CloudChat() {
           logoUrl={logoPath}
           agentName="Queryable Chatbot"
           theme={{ mode, darkTheme: queryableDarkTheme, lightTheme: queryableLightTheme }}
-          starters={STARTERS}
+          starters={starters}
           scrollVariant="always"
         >
           {renderSidebar({ user, mode, onToggleTheme: () => setSavedTheme(nextMode) })}
@@ -220,6 +253,12 @@ export default function CloudChat() {
           </AgentInterface.Route>
           <AgentInterface.Route path={TOOL_ROUTES.opportunities}>
             <OpportunitiesPage />
+          </AgentInterface.Route>
+          <AgentInterface.Route path={TOOL_ROUTES.autoInsights}>
+            <AutoInsightsPage />
+          </AgentInterface.Route>
+          <AgentInterface.Route path={TOOL_ROUTES.monitors}>
+            <MonitorsPage />
           </AgentInterface.Route>
           <AgentInterface.Route path={TOOL_ROUTES.geo}>
             <GeoExplorerPage />
@@ -272,8 +311,8 @@ export default function CloudChat() {
 
           <AgentInterface.Welcome
             title={user ? `Good to see you, ${user.display_name.split(" ")[0]}` : "Queryable Chatbot"}
-            description="Ask about companies, customers, orders, products and sales. Every number comes straight from your MongoDB data."
-            promptTemplates={PROMPT_TEMPLATES}
+            description="Ask about any dataset you can use. Every internal number comes from your data and can be traced to its source; web research is shown separately with citations."
+            promptTemplates={templates}
           />
 
           <VoiceDock />

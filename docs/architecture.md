@@ -87,3 +87,36 @@ FastAPI  http://127.0.0.1:8000   (backend/)
 * FastAPI `/` now redirects to the Next.js app. `backend/static/` (the old
   HTML chat) is kept on disk for reference but is no longer an entry point.
 * `openui_design4/` is an untracked copy of `openui_test/`; it is not used.
+
+## Data intelligence layer (hybrid lanes, provenance, insights)
+
+```text
+/api/chat
+  route (Jev / LangChain)  ->  lane_planner.plan()          backend/lane_planner.py
+     internal  -> database_answer (validated MongoDB query)
+                    value_check: filter values must exist in the data      backend/value_check.py
+                      ("wheat" -> "Wheat" fixed; a value that matches nothing is explained, never answered as 0)
+                    provenance: dataset, version, file, sheet, columns,     backend/provenance.py
+                      filters, calculation, trust = verified
+     external  -> web_research.research()                    backend/web_research.py
+                    search (tavily | brave | openrouter | duckduckgo) -> SSRF-safe page reads
+                    -> LLM synthesis -> guardrail: every finding cites a source and every
+                       number must appear in a cited source, else it is dropped
+                    -> "web_research" tool card, trust = external
+     hybrid    -> internal answer first, then the external card (separate sections)
+```
+
+| Feature | Backend | Frontend |
+|---|---|---|
+| Lane planner (internal / external / hybrid) | `lane_planner.py`, `chat_service.py` | routing chip shows the lane (`query-inspector.tsx`) |
+| External research with citations | `web_research.py`, `POST /api/research`, `GET /api/research/status` | `research-card.tsx` |
+| Provenance / trust labels | `provenance.py` (in the `query_mongodb` result) | Sources panel in the query inspector |
+| Filter-value check | `value_check.py` | value fixes in the tool result |
+| Dataset versions, duplicate imports | `data_catalog.py` (`app_dataset_versions`, `GET /api/catalog/{name}/versions`, `allow_duplicate`) | "Import anyway" in uploads |
+| Automated insights (any dataset) | `auto_insights.py`, `GET /api/insights/auto` | `tools/auto-insights-page.tsx` |
+| KPI monitors and alerts | `monitors.py` (`/api/monitors`, background loop) | `tools/monitors-page.tsx` |
+| Saved and dataset-generated questions | `saved_questions.py` (`/api/saved-questions`, `/suggestions`) | Prompt library, welcome screen |
+
+Nothing in these modules names a dataset or column: they read the discovered
+schema, so any uploaded CSV/Excel/JSON dataset works without code changes
+(`tests/test_any_dataset.py` uploads an unseen dataset and checks every path).

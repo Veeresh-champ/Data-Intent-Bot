@@ -3,6 +3,7 @@
 import { useEffect } from "react";
 import { AgentInterface, useNav } from "@openuidev/react-ui";
 import {
+  Bell,
   BookOpen,
   ChevronDown,
   Database,
@@ -16,6 +17,7 @@ import {
   Search,
   Settings,
   ShieldCheck,
+  Sparkles,
   Sun,
   Table2,
   Target,
@@ -31,6 +33,8 @@ export const TOOL_ROUTES = {
   explorer: "explorer",
   lab: "lab",
   insights: "insights",
+  autoInsights: "auto-insights",
+  monitors: "monitors",
   opportunities: "opportunities",
   geo: "geo",
   catalog: "catalog",
@@ -46,6 +50,8 @@ const TOOLS = [
   { path: TOOL_ROUTES.explorer, label: "Data explorer", icon: <Table2 size={16} /> },
   { path: TOOL_ROUTES.lab, label: "Analytics lab", icon: <Orbit size={16} /> },
   { path: TOOL_ROUTES.insights, label: "Insights studio", icon: <Lightbulb size={16} /> },
+  { path: TOOL_ROUTES.autoInsights, label: "Automated insights", icon: <Sparkles size={16} /> },
+  { path: TOOL_ROUTES.monitors, label: "KPI monitors", icon: <Bell size={16} /> },
   { path: TOOL_ROUTES.opportunities, label: "Opportunities", icon: <Target size={16} /> },
   { path: TOOL_ROUTES.geo, label: "Geo explorer", icon: <Globe2 size={16} /> },
 ];
