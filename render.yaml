@@ -75,7 +75,10 @@ services:
         generateValue: true
       - key: AUTH_INTERNAL_SECRET
         sync: false
-      # Optional single sign-on (only invited people can use it)
+      # true: anyone may create an account (own empty workspace); false: invite links only
+      - key: SELF_SIGNUP
+        value: "false"
+      # Optional single sign-on
       - key: GOOGLE_CLIENT_ID
         sync: false
       - key: GOOGLE_CLIENT_SECRET

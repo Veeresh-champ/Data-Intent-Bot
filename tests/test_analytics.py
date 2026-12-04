@@ -116,7 +116,7 @@ def test_eta_squared_measures_explained_variance():
 def test_lab_has_segments_drivers_and_briefing(logged_in):
     from backend import analytics
 
-    analytics._LAB_CACHE["value"] = None
+    analytics.clear_lab_cache()
     body = logged_in.get("/api/analytics/lab").json()
     assert body["segments"] and all(s["companies"] > 0 for s in body["segments"])
     assert {p["segment"] for p in body["scatter"]["points"]} <= {s["name"] for s in body["segments"]}

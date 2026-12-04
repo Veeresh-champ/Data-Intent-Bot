@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowRight, Eye, EyeOff, Lock, Moon, Sun } from "lucide-react";
+import { ArrowLeft, ArrowRight, Eye, EyeOff, Fingerprint, KeyRound, Lock, Moon, ShieldCheck, Sun } from "lucide-react";
 import { useEffect, useId, useState, type FormEvent } from "react";
 import { useSearchParams } from "next/navigation";
 import { useSystemThemeMode } from "@openuidev/react-ui";
@@ -11,10 +11,12 @@ import { useLocalStorage } from "@/lib/use-browser";
 /**
  * Sign-in page.
  *
- * With Better Auth (production): "Continue with Google / Microsoft" single
- * sign-on (shown only for providers configured on the auth service) and email
- * + password. Both only admit people who already have an account; accounts
- * come from invite links an administrator shares. There is no public sign-up.
+ * With Better Auth (production):
+ *  - "Continue with Google / Microsoft" (only providers configured on the auth service)
+ *  - "Sign in with a passkey" (fingerprint, face or device PIN)
+ *  - email + password, then an authenticator-app code when the person turned MFA on
+ *  - "Create account" when the auth service runs with SELF_SIGNUP=true; otherwise
+ *    accounts come from invite links an administrator shares.
  *
  * With the built-in login (development): username + password, and an
  * optional "Create account" tab when ALLOW_SIGNUP is on.
@@ -39,8 +41,8 @@ const HEALTH_MAX_WAIT_MS = 90_000;
 
 /* Messages for errors returned to /login?error=... after single sign-on. */
 const SSO_ERRORS: Record<string, string> = {
-  signup_disabled: "There is no account for that email address. Ask your administrator for an invite link.",
-  "signup disabled": "There is no account for that email address. Ask your administrator for an invite link.",
+  signup_disabled: "There is no account for that email address yet.",
+  "signup disabled": "There is no account for that email address yet.",
   unable_to_link_account:
     "That account's email address isn't verified by the provider, so it can't be used here. Sign in with your password instead.",
   email_does_not_match: "The provider returned a different email address than your account's.",
@@ -163,10 +165,18 @@ export function AuthScreen({ initialMode }: { initialMode: AuthMode }) {
   const [redirecting, setRedirecting] = useState<SsoProvider | null>(null);
   const [serviceIssue, setServiceIssue] = useState("");
   const [forgot, setForgot] = useState(false);
+  const [selfSignup, setSelfSignup] = useState(false);
+  // Second step after a correct password when the person turned MFA on.
+  const [mfa, setMfa] = useState(false);
+  const [code, setCode] = useState("");
+  const [useBackup, setUseBackup] = useState(false);
+  const [passkeyBusy, setPasskeyBusy] = useState(false);
+  const [passkeySupported, setPasskeySupported] = useState(false);
 
   const expired = params.get("expired") === "1";
-  const isSignup = mode === "signup" && signupEnabled;
   const usesEmail = provider === "better_auth";
+  const canSignUp = usesEmail ? selfSignup : signupEnabled;
+  const isSignup = mode === "signup" && canSignUp;
 
   useEffect(() => {
     // Drop ?error= / ?expired= from the address bar once read.
@@ -176,13 +186,17 @@ export function AuthScreen({ initialMode }: { initialMode: AuthMode }) {
       .then((config) => {
         setProvider(config.provider);
         setSignupEnabled(config.signup_enabled);
-        if (!config.signup_enabled) setMode("signin");
         if (config.provider === "better_auth") {
           fetch("/api/auth/onboarding/providers", { cache: "no-store" })
             .then((response) => (response.ok ? response.json() : { providers: [] }))
-            .then((data: { providers?: string[] }) =>
-              setSsoProviders((data.providers ?? []).filter((p): p is SsoProvider => p === "google" || p === "microsoft")))
+            .then((data: { providers?: string[]; self_signup?: boolean }) => {
+              setSsoProviders((data.providers ?? []).filter((p): p is SsoProvider => p === "google" || p === "microsoft"));
+              setSelfSignup(Boolean(data.self_signup));
+              if (!data.self_signup) setMode("signin");
+            })
             .catch(() => setSsoProviders([]));
+        } else if (!config.signup_enabled) {
+          setMode("signin");
         }
       })
       .catch(() => setProvider("local"));
@@ -209,6 +223,9 @@ export function AuthScreen({ initialMode }: { initialMode: AuthMode }) {
       }
     };
     void checkHealth();
+    import("@simplewebauthn/browser")
+      .then(({ browserSupportsWebAuthn }) => setPasskeySupported(browserSupportsWebAuthn()))
+      .catch(() => setPasskeySupported(false));
     return () => {
       cancelled = true;
       if (timer) clearTimeout(timer);
@@ -226,6 +243,11 @@ export function AuthScreen({ initialMode }: { initialMode: AuthMode }) {
   const validate = (): string => {
     if (usesEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(username.trim())) return "Enter a valid email address.";
     if (!isSignup) return "";
+    if (usesEmail) {
+      if (password.length < 10) return "Use at least 10 characters for your password.";
+      if (password !== confirm) return "The two passwords don't match.";
+      return "";
+    }
     if (!USERNAME_RE.test(username.trim().toLowerCase())) {
       return "Usernames are 3–32 characters: letters, numbers, dots, dashes or underscores.";
     }
@@ -270,14 +292,19 @@ export function AuthScreen({ initialMode }: { initialMode: AuthMode }) {
     setError("");
     setSubmitting(true);
     try {
-      const url = usesEmail ? "/api/auth/sign-in/email" : isSignup ? "/api/auth/signup" : "/api/auth/login";
+      const email = username.trim().toLowerCase();
+      const url = usesEmail
+        ? isSignup ? "/api/auth/sign-up/email" : "/api/auth/sign-in/email"
+        : isSignup ? "/api/auth/signup" : "/api/auth/login";
       const response = await fetch(url, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         credentials: "same-origin",
         body: JSON.stringify(
           usesEmail
-            ? { email: username.trim().toLowerCase(), password }
+            ? isSignup
+              ? { email, password, name: name.trim() || email.split("@")[0] }
+              : { email, password }
             : isSignup
               ? { username: username.trim(), password, display_name: name.trim() }
               : { username, password },
@@ -299,9 +326,14 @@ export function AuthScreen({ initialMode }: { initialMode: AuthMode }) {
         if (response.status === 503) setServiceIssue("");
         return;
       }
-      // A different person may have used this browser before.
-      clearLocalPreferences();
-      window.location.assign("/");
+      const result = (await response.json().catch(() => ({}))) as { twoFactorRedirect?: boolean };
+      if (result.twoFactorRedirect) {
+        // Password was right; MFA is on, so ask for the authenticator code.
+        setPassword("");
+        setMfa(true);
+        return;
+      }
+      finish();
     } catch {
       setError(backendDownMessage());
     } finally {
@@ -309,12 +341,96 @@ export function AuthScreen({ initialMode }: { initialMode: AuthMode }) {
     }
   };
 
+  const finish = () => {
+    // A different person may have used this browser before.
+    clearLocalPreferences();
+    window.location.assign("/");
+  };
+
+  const verifyCode = async (event: FormEvent) => {
+    event.preventDefault();
+    if (submitting) return;
+    const value = useBackup ? code.trim() : code.replace(/\s+/g, "");
+    if (!useBackup && !/^\d{6}$/.test(value)) {
+      setError("Enter the 6-digit code from your authenticator app.");
+      return;
+    }
+    setError("");
+    setSubmitting(true);
+    try {
+      const response = await fetch(useBackup ? "/api/auth/two-factor/verify-backup-code" : "/api/auth/two-factor/verify-totp", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        body: JSON.stringify({ code: value }),
+      });
+      if (!response.ok) {
+        setCode("");
+        const message = await errorMessage(response, useBackup ? "That backup code isn't valid." : "That code isn't valid. Check the time on your phone and try again.");
+        if (/cookie|expired|too many/i.test(message)) {
+          // The 10-minute sign-in challenge ran out: start again with the password.
+          setMfa(false);
+          setError("That sign-in attempt expired. Enter your password again.");
+        } else {
+          setError(message);
+        }
+        return;
+      }
+      finish();
+    } catch {
+      setError(backendDownMessage());
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const signInWithPasskey = async () => {
+    if (passkeyBusy) return;
+    setError("");
+    setPasskeyBusy(true);
+    try {
+      const { startAuthentication } = await import("@simplewebauthn/browser");
+      const options = await fetch("/api/auth/passkey/generate-authenticate-options", { credentials: "same-origin", cache: "no-store" });
+      if (!options.ok) throw new Error(await errorMessage(options, "Passkey sign-in is unavailable right now."));
+      const assertion = await startAuthentication({ optionsJSON: await options.json() });
+      const response = await fetch("/api/auth/passkey/verify-authentication", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        body: JSON.stringify({ response: assertion }),
+      });
+      if (!response.ok) throw new Error(await errorMessage(response, "That passkey isn't registered for an account here."));
+      finish();
+    } catch (problem) {
+      const name = (problem as { name?: string })?.name;
+      if (name === "NotAllowedError" || name === "AbortError") setError("Passkey sign-in was cancelled.");
+      else setError(problem instanceof Error ? problem.message : "Passkey sign-in failed.");
+    } finally {
+      setPasskeyBusy(false);
+    }
+  };
+
   const canSubmit = isSignup ? Boolean(username && password && confirm) : Boolean(username && password);
   const nextTheme = theme === "dark" ? "light" : "dark";
   const showSso = usesEmail && ssoProviders.length > 0;
 
+  const title = mfa ? "Two-step verification" : isSignup ? "Create your account" : "Welcome back";
+  const subtitle = mfa
+    ? useBackup
+      ? "Enter one of the backup codes you saved when you turned on MFA."
+      : "Open your authenticator app and enter the 6-digit code for Intent Bot."
+    : isSignup
+      ? "Your own private workspace. Upload data and start asking questions."
+      : "Sign in to your workspace";
+
   return (
-    <main className="qc-app auth auth-pro" data-theme={theme}>
+    <main className="qc-app auth auth-pro auth-x" data-theme={theme}>
+      <div className="auth-x__backdrop" aria-hidden="true">
+        <span className="auth-x__orb auth-x__orb--a" />
+        <span className="auth-x__orb auth-x__orb--b" />
+        <span className="auth-x__grid" />
+      </div>
+
       <button
         type="button"
         className="qc-icon-button auth-pro__theme"
@@ -326,130 +442,172 @@ export function AuthScreen({ initialMode }: { initialMode: AuthMode }) {
       </button>
 
       <div className="auth-pro__column">
-        <a className="auth-pro__brand" href="/login">
-          <img src={theme === "dark" ? "/queryable-logo-dark.svg" : "/queryable-logo-light.svg"} alt="" width={36} height={36} />
-          <span>Queryable <span className="auth-brand__accent">Chatbot</span></span>
+        <a className="auth-x__brand" href="/login">
+          <span className="auth-x__mark" aria-hidden="true">
+            <img src={theme === "dark" ? "/queryable-logo-dark.svg" : "/queryable-logo-light.svg"} alt="" width={28} height={28} />
+          </span>
+          <span className="auth-x__wordmark">Intent<span>Bot</span></span>
         </a>
 
-        <section className="auth-pro__card" aria-labelledby={`${ids}-title`}>
-          <h1 id={`${ids}-title`} className="auth-pro__title">{isSignup ? "Create your account" : "Sign in"}</h1>
-          <p className="auth-pro__subtitle">
-            {isSignup ? "Start asking questions about your data." : "to continue to Queryable Chatbot"}
-          </p>
+        <section className="auth-pro__card auth-x__card" aria-labelledby={`${ids}-title`}>
+          {mfa ? (
+            <span className="auth-x__badge"><ShieldCheck size={14} aria-hidden="true" /> Extra security step</span>
+          ) : null}
+          <h1 id={`${ids}-title`} className="auth-pro__title">{title}</h1>
+          <p className="auth-pro__subtitle">{subtitle}</p>
 
-          {signupEnabled && (
-            <div className="auth-tabs" role="tablist" aria-label="Account">
-              <button type="button" role="tab" aria-selected={!isSignup} className="auth-tab" onClick={() => switchMode("signin")}>
-                Sign in
-              </button>
-              <button type="button" role="tab" aria-selected={isSignup} className="auth-tab" onClick={() => switchMode("signup")}>
-                Sign up
-              </button>
+          {canSignUp && !mfa && (
+            <div className="auth-x__segment" role="tablist" aria-label="Account">
+              <button type="button" role="tab" aria-selected={!isSignup} onClick={() => switchMode("signin")}>Sign in</button>
+              <button type="button" role="tab" aria-selected={isSignup} onClick={() => switchMode("signup")}>Create account</button>
+              <span className="auth-x__segment-thumb" data-right={isSignup ? "1" : "0"} aria-hidden="true" />
             </div>
           )}
 
           {serviceIssue && !error && <p className="auth-pro__alert auth-pro__alert--warn" role="status">{serviceIssue}</p>}
-          {expired && !error && !serviceIssue && !isSignup && (
+          {expired && !error && !serviceIssue && !isSignup && !mfa && (
             <p className="auth-pro__alert" role="status">Your session ended. Please sign in again.</p>
           )}
           {error && <p className="auth-pro__alert auth-pro__alert--error" role="alert">{error}</p>}
-          {forgot && !error && (
+          {forgot && !error && !mfa && (
             <p className="auth-pro__alert" role="status">
-              Ask your administrator for a password link. It lets you choose a new password once, and signs out your other devices.
+              Ask your administrator for a password link. It lets you choose a new password once and signs out your other devices.
             </p>
           )}
 
-          {showSso && (
-            <>
-              <div className="auth-pro__sso">
-                {ssoProviders.map((sso) => (
-                  <button
-                    key={sso}
-                    type="button"
-                    className="auth-pro__sso-button"
-                    onClick={() => void signInWith(sso)}
-                    disabled={Boolean(redirecting)}
-                  >
-                    {SSO_LABELS[sso].logo}
-                    <span>{redirecting === sso ? "Redirecting…" : SSO_LABELS[sso].label}</span>
-                  </button>
-                ))}
+          {mfa ? (
+            <form className="auth-pro__form" onSubmit={verifyCode} noValidate>
+              <div className="auth-field">
+                <label className="auth-label" htmlFor={`${ids}-code`}>{useBackup ? "Backup code" : "Authentication code"}</label>
+                <input
+                  id={`${ids}-code`}
+                  className={`auth-input ${useBackup ? "" : "auth-x__otp"}`}
+                  inputMode={useBackup ? "text" : "numeric"}
+                  autoComplete="one-time-code"
+                  autoCapitalize="none"
+                  spellCheck={false}
+                  autoFocus
+                  maxLength={useBackup ? 32 : 7}
+                  placeholder={useBackup ? "xxxxx-xxxxx" : "000000"}
+                  value={code}
+                  onChange={(event) => setCode(useBackup ? event.target.value : event.target.value.replace(/[^\d]/g, "").slice(0, 6))}
+                />
               </div>
-              <div className="auth-pro__divider" role="separator"><span>or</span></div>
+              <button className="auth-pro__submit" type="submit" disabled={submitting || !code}>
+                {submitting ? "Verifying…" : "Verify and continue"}
+                {!submitting && <ArrowRight size={16} />}
+              </button>
+              <div className="auth-x__row">
+                <button type="button" className="auth-pro__hint-link" onClick={() => { setUseBackup((v) => !v); setCode(""); setError(""); }}>
+                  {useBackup ? "Use authenticator app" : "Use a backup code"}
+                </button>
+                <button type="button" className="auth-x__back" onClick={() => { setMfa(false); setCode(""); setError(""); setUseBackup(false); }}>
+                  <ArrowLeft size={14} aria-hidden="true" /> Back
+                </button>
+              </div>
+            </form>
+          ) : (
+            <>
+              {(showSso || (usesEmail && passkeySupported && !isSignup)) && (
+                <>
+                  <div className="auth-pro__sso">
+                    {showSso && ssoProviders.map((sso) => (
+                      <button
+                        key={sso}
+                        type="button"
+                        className="auth-pro__sso-button"
+                        onClick={() => void signInWith(sso)}
+                        disabled={Boolean(redirecting)}
+                      >
+                        {SSO_LABELS[sso].logo}
+                        <span>{redirecting === sso ? "Redirecting…" : SSO_LABELS[sso].label}</span>
+                      </button>
+                    ))}
+                    {usesEmail && passkeySupported && !isSignup && (
+                      <button type="button" className="auth-pro__sso-button" onClick={() => void signInWithPasskey()} disabled={passkeyBusy}>
+                        <Fingerprint size={18} aria-hidden="true" />
+                        <span>{passkeyBusy ? "Waiting for your device…" : "Sign in with a passkey"}</span>
+                      </button>
+                    )}
+                  </div>
+                  <div className="auth-pro__divider" role="separator"><span>or with email</span></div>
+                </>
+              )}
+
+              <form className="auth-pro__form" onSubmit={submit} noValidate>
+                {isSignup && (
+                  <div className="auth-field">
+                    <label className="auth-label" htmlFor={`${ids}-name`}>
+                      Full name <span className="auth-optional">optional</span>
+                    </label>
+                    <input id={`${ids}-name`} className="auth-input" autoComplete="name" value={name}
+                      onChange={(event) => setName(event.target.value)} />
+                  </div>
+                )}
+
+                <div className="auth-field">
+                  <label className="auth-label" htmlFor={`${ids}-username`}>
+                    {provider === null ? "Email or username" : usesEmail ? "Email" : "Username"}
+                  </label>
+                  <input
+                    id={`${ids}-username`}
+                    className="auth-input"
+                    type={usesEmail ? "email" : "text"}
+                    inputMode={usesEmail ? "email" : undefined}
+                    autoComplete={usesEmail ? (isSignup ? "email" : "username webauthn") : "username"}
+                    autoCapitalize="none"
+                    spellCheck={false}
+                    autoFocus
+                    required
+                    placeholder={usesEmail ? "name@company.com" : undefined}
+                    value={username}
+                    onChange={(event) => setUsername(event.target.value)}
+                  />
+                </div>
+
+                <PasswordField
+                  id={`${ids}-password`}
+                  label="Password"
+                  value={password}
+                  onChange={setPassword}
+                  autoComplete={isSignup ? "new-password" : "current-password"}
+                  hint={isSignup ? `At least ${usesEmail ? 10 : 8} characters.` : undefined}
+                  aside={!isSignup && usesEmail ? (
+                    <button type="button" className="auth-pro__hint-link" onClick={() => setForgot((value) => !value)} aria-expanded={forgot}>
+                      Forgot password?
+                    </button>
+                  ) : undefined}
+                />
+
+                {isSignup && (
+                  <PasswordField id={`${ids}-confirm`} label="Confirm password" value={confirm} onChange={setConfirm}
+                    autoComplete="new-password" />
+                )}
+
+                <button className="auth-pro__submit" type="submit" disabled={submitting || !canSubmit}>
+                  {submitting ? (isSignup ? "Creating account…" : "Signing in…") : isSignup ? "Create account" : "Continue"}
+                  {!submitting && <ArrowRight size={16} />}
+                </button>
+              </form>
+
+              <p className="auth-pro__help">
+                {!canSignUp
+                  ? usesEmail
+                    ? "No account yet? Ask your administrator for an invite link."
+                    : "Need access? Ask your administrator for an account."
+                  : isSignup
+                    ? <>Already have an account? <button type="button" onClick={() => switchMode("signin")}>Sign in</button></>
+                    : <>New here? <button type="button" onClick={() => switchMode("signup")}>Create an account</button></>}
+              </p>
             </>
           )}
-
-          <form className="auth-pro__form" onSubmit={submit} noValidate>
-            {isSignup && (
-              <div className="auth-field">
-                <label className="auth-label" htmlFor={`${ids}-name`}>
-                  Full name <span className="auth-optional">optional</span>
-                </label>
-                <input id={`${ids}-name`} className="auth-input" autoComplete="name" value={name}
-                  onChange={(event) => setName(event.target.value)} />
-              </div>
-            )}
-
-            <div className="auth-field">
-              <label className="auth-label" htmlFor={`${ids}-username`}>
-                {provider === null ? "Email or username" : usesEmail ? "Work email" : "Username"}
-              </label>
-              <input
-                id={`${ids}-username`}
-                className="auth-input"
-                type={usesEmail ? "email" : "text"}
-                inputMode={usesEmail ? "email" : undefined}
-                autoComplete={usesEmail ? "email" : "username"}
-                autoCapitalize="none"
-                spellCheck={false}
-                autoFocus
-                required
-                placeholder={usesEmail ? "name@company.com" : undefined}
-                value={username}
-                onChange={(event) => setUsername(event.target.value)}
-              />
-            </div>
-
-            <PasswordField
-              id={`${ids}-password`}
-              label="Password"
-              value={password}
-              onChange={setPassword}
-              autoComplete={isSignup ? "new-password" : "current-password"}
-              hint={isSignup ? "At least 8 characters." : undefined}
-              aside={!isSignup && usesEmail ? (
-                <button type="button" className="auth-pro__hint-link" onClick={() => setForgot((value) => !value)} aria-expanded={forgot}>
-                  Forgot password?
-                </button>
-              ) : undefined}
-            />
-
-            {isSignup && (
-              <PasswordField id={`${ids}-confirm`} label="Confirm password" value={confirm} onChange={setConfirm}
-                autoComplete="new-password" />
-            )}
-
-            <button className="auth-pro__submit" type="submit" disabled={submitting || !canSubmit}>
-              {submitting ? (isSignup ? "Creating account…" : "Signing in…") : isSignup ? "Create account" : "Sign in"}
-              {!submitting && <ArrowRight size={16} />}
-            </button>
-          </form>
-
-          <p className="auth-pro__help">
-            {!signupEnabled
-              ? usesEmail
-                ? "No account yet, or forgot your password? Ask your administrator for a one-time link."
-                : "Need access? Ask your administrator for an account."
-              : isSignup
-                ? <>Already have an account? <button type="button" onClick={() => switchMode("signin")}>Sign in</button></>
-                : <>Don&apos;t have an account? <button type="button" onClick={() => switchMode("signup")}>Sign up</button></>}
-          </p>
         </section>
 
-        <footer className="auth-pro__footer">
-          <Lock size={12} aria-hidden="true" />
-          <span>Encrypted connection · Your session expires automatically · Access by invitation only</span>
-        </footer>
+        <ul className="auth-x__trust" aria-label="Security">
+          <li><Lock size={12} aria-hidden="true" /> Encrypted connection</li>
+          <li><KeyRound size={12} aria-hidden="true" /> MFA &amp; passkeys</li>
+          <li><ShieldCheck size={12} aria-hidden="true" /> Your data stays private to you</li>
+        </ul>
       </div>
     </main>
   );

@@ -339,3 +339,9 @@
   .qc-app .openui-agent-artifact-browser__item,
   .qc-admin-add { animation: none; transition: none; }
 }
+
+.qc-admin-mfa {
+  display: inline-flex; align-items: center; gap: 4px; margin-left: 6px; padding: 1px 7px; border-radius: 99px;
+  font-size: 11.5px; font-weight: 650; color: var(--qc-ink-3); background: color-mix(in srgb, var(--qc-ink) 6%, transparent);
+}
+.qc-admin-mfa.is-on { color: #16a34a; background: color-mix(in srgb, #16a34a 13%, transparent); }

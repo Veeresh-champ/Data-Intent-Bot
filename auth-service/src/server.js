@@ -139,6 +139,7 @@ export async function createApp(config = loadConfig()) {
       name: user.name,
       role: user.role || "analyst",
       banned: Boolean(user.banned),
+      two_factor: Boolean(user.twoFactorEnabled),
       created_at: user.createdAt ? new Date(user.createdAt).toISOString() : null,
     };
   }
@@ -183,10 +184,16 @@ export async function createApp(config = loadConfig()) {
     if (path === "/internal/users" && req.method === "GET") {
       await requireAdminSession(headers, ["admin", "manager"]);
       const result = await auth.api.listUsers({ headers, query: { limit: 500, sortBy: "createdAt", sortDirection: "desc" } });
-      return json(res, 200, { users: (result?.users ?? []).map(publicUser) });
+      const passkeys = new Map();
+      for (const row of await db.collection("passkey").aggregate([{ $group: { _id: "$userId", n: { $sum: 1 } } }]).toArray()) {
+        passkeys.set(String(row._id), row.n);
+      }
+      return json(res, 200, {
+        users: (result?.users ?? []).map((u) => ({ ...publicUser(u), passkeys: passkeys.get(String(u.id)) ?? 0 })),
+      });
     }
 
-    const userAction = path.match(/^\/internal\/users\/(role|ban|unban|revoke-sessions|reset-link)$/);
+    const userAction = path.match(/^\/internal\/users\/(role|ban|unban|revoke-sessions|reset-link|reset-mfa)$/);
     if (userAction && req.method === "POST") {
       const { user: admin } = await requireAdminSession(headers);
       const target = await userByEmail(body.email);
@@ -214,6 +221,18 @@ export async function createApp(config = loadConfig()) {
         await onboarding.record("user.sessions_revoke", { email: target.email, actor: admin.email, ip });
         return json(res, 200, { ok: true });
       }
+      if (action === "reset-mfa") {
+        // Lost phone: remove the authenticator, backup codes and passkeys, and
+        // sign the person out everywhere. They sign in with their password and
+        // can set up MFA again in Settings.
+        const where = [{ field: "userId", value: target.id }];
+        await authContext.adapter.deleteMany({ model: "twoFactor", where });
+        await authContext.adapter.deleteMany({ model: "passkey", where });
+        await authContext.internalAdapter.updateUser(target.id, { twoFactorEnabled: false });
+        await authContext.internalAdapter.deleteUserSessions(target.id);
+        await onboarding.record("user.mfa_reset", { email: target.email, actor: admin.email, ip });
+        return json(res, 200, { ok: true });
+      }
       // reset-link
       return json(res, 201, await onboarding.createResetLink({ userId: target.id, email: target.email, createdBy: admin.email }));
     }
@@ -232,7 +251,7 @@ export async function createApp(config = loadConfig()) {
 
     if (path === "/providers" && req.method === "GET") {
       // Public: which "Continue with ..." buttons the sign-in page shows.
-      return json(res, 200, { providers: enabledProviders(config) });
+      return json(res, 200, { providers: enabledProviders(config), self_signup: Boolean(config.selfSignup) });
     }
 
     if (path === "/invite" && req.method === "POST") {
@@ -305,8 +324,9 @@ export async function createApp(config = loadConfig()) {
 
   // Endpoints the browser must not call directly. Account administration goes
   // through the backend (/api/admin/*), which forwards to /internal/*.
-  const BLOCKED = [/^\/api\/auth\/admin\//, /^\/api\/auth\/sign-up\//, /^\/api\/auth\/delete-user/,
-    /^\/api\/auth\/change-email/, /^\/api\/auth\/request-password-reset/, /^\/api\/auth\/reset-password/];
+  const BLOCKED = [/^\/api\/auth\/admin\//, /^\/api\/auth\/delete-user/,
+    /^\/api\/auth\/change-email/, /^\/api\/auth\/request-password-reset/, /^\/api\/auth\/reset-password/,
+    ...(config.selfSignup ? [] : [/^\/api\/auth\/sign-up\//])];
 
   async function handleBetterAuth(req, res, url) {
     if (BLOCKED.some((pattern) => pattern.test(url.pathname))) {
@@ -314,13 +334,16 @@ export async function createApp(config = loadConfig()) {
     }
     const body = req.method === "GET" || req.method === "HEAD" ? undefined : await readBody(req);
     const signIn = url.pathname === "/api/auth/sign-in/email" && req.method === "POST";
+    const signUp = url.pathname === "/api/auth/sign-up/email" && req.method === "POST";
     let email = null;
-    if (signIn) {
+    if (signIn || signUp) {
       try {
         email = String(parseJson(body).email ?? "").trim().toLowerCase() || null;
       } catch {
         email = null;
       }
+    }
+    if (signIn) {
       if (email) {
         const locked = await onboarding.lockedFor(email);
         if (locked) {
@@ -342,12 +365,27 @@ export async function createApp(config = loadConfig()) {
 
     if (signIn && email) {
       if (response.status === 200) {
+        // The password was right. With MFA on, no session exists yet: the
+        // response asks for the second step (twoFactorRedirect).
+        let pending = false;
+        try {
+          pending = Boolean((await response.clone().json())?.twoFactorRedirect);
+        } catch {
+          pending = false;
+        }
         await onboarding.clearFailures(email);
-        await onboarding.record("login.success", { email, ip: clientIp(req) });
+        await onboarding.record(pending ? "login.mfa_required" : "login.success", { email, ip: clientIp(req) });
       } else if (response.status === 401 || response.status === 403) {
         const nowLocked = await onboarding.registerFailure(email);
         await onboarding.record(nowLocked ? "login.lockout" : "login.failed", { email, ip: clientIp(req) });
       }
+    }
+    if (response.status === 200 && ["/api/auth/two-factor/verify-totp", "/api/auth/two-factor/verify-backup-code",
+      "/api/auth/passkey/verify-authentication"].includes(url.pathname)) {
+      await onboarding.record(url.pathname.includes("passkey") ? "login.passkey" : "login.mfa_success", { ip: clientIp(req) });
+    }
+    if (url.pathname === "/api/auth/sign-up/email" && response.status === 200) {
+      await onboarding.record("signup", { email: email ?? null, ip: clientIp(req) });
     }
     if (url.pathname === "/api/auth/sign-out") {
       await onboarding.record("logout", { ip: clientIp(req) });

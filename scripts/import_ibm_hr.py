@@ -22,7 +22,11 @@ from backend.db import db  # noqa: E402  (uses MONGODB_URI / MONGODB_DB from .en
 from backend.hr_analytics import COLLECTION  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
-CSV = ROOT / "data" / "ibm_hr" / "WA_Fn-UseC_-HR-Employee-Attrition.csv"
+# Sample files are not kept in the project. Point SAMPLE_DATA_DIR at the folder
+# that holds them (default: the "queryable_datasets" folder on the Desktop).
+import os  # noqa: E402
+SAMPLE_DATA = Path(os.getenv("SAMPLE_DATA_DIR") or Path.home() / "OneDrive" / "Desktop" / "queryable_datasets")
+CSV = SAMPLE_DATA / "ibm_hr" / "WA_Fn-UseC_-HR-Employee-Attrition.csv"
 
 df = pd.read_csv(CSV, encoding="utf-8-sig")
 

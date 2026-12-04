@@ -67,6 +67,10 @@ export function loadConfig() {
     loginMaxFailures: int("LOGIN_MAX_FAILURES_PER_ACCOUNT", 10),
     loginLockoutMinutes: int("LOGIN_LOCKOUT_MINUTES", 15),
     social: socialConfig(),
+    // SELF_SIGNUP=true: anyone may create an account (email + password or
+    // single sign-on) and starts as a standard user with an empty workspace.
+    // false (default): accounts only come from admin invite links.
+    selfSignup: ["1", "true", "yes", "on"].includes(String(process.env.SELF_SIGNUP ?? "").trim().toLowerCase()),
   };
 }
 

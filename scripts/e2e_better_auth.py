@@ -13,6 +13,9 @@ Needs: MongoDB on localhost:27017, `npm install` in auth-service/ and openui_tes
 """
 
 import argparse
+import base64
+import hashlib
+import hmac
 import io
 import json
 import os
@@ -34,6 +37,20 @@ FRONTEND = f"http://localhost:{PORTS['frontend']}"
 PASSWORD_ADMIN = "e2e-" + secrets.token_urlsafe(12)
 PASSWORD_TOM = "e2e-" + secrets.token_urlsafe(12)
 TOM_EMAIL = "tom.e2e@example.test"  # reserved test domain, not a real mailbox
+NEW_EMAIL = "nia.e2e@example.test"
+PASSWORD_NEW = "e2e-" + secrets.token_urlsafe(12)
+
+
+def totp(uri):
+    """The 6-digit code an authenticator app shows for an otpauth:// URI (RFC 6238)."""
+
+    from urllib.parse import parse_qs
+
+    secret = parse_qs(urlparse(uri).query)["secret"][0]
+    key = base64.b32decode(secret + "=" * (-len(secret) % 8), casefold=True)
+    digest = hmac.new(key, int(time.time() // 30).to_bytes(8, "big"), hashlib.sha1).digest()
+    offset = digest[-1] & 0x0F
+    return f"{(int.from_bytes(digest[offset:offset + 4], 'big') & 0x7FFFFFFF) % 1_000_000:06d}"
 
 results = []
 
@@ -91,9 +108,8 @@ def run_flow(admin_email, with_llm):
     check("invite page is public", browser.get("/invite").status_code == 200)
     config = browser.get("/api/session/config").json()
     check("backend reports Better Auth, no public sign-up", config == {"provider": "better_auth", "signup_enabled": False}, config)
-    check("public sign-up endpoint is blocked",
-          browser.post("/api/auth/sign-up/email", json={"email": "x@example.test", "password": "x" * 12, "name": "x"}).status_code == 404)
     providers = browser.get("/api/auth/onboarding/providers")
+    check("sign-in page is told sign-up is open (SELF_SIGNUP)", providers.json().get("self_signup") is True, providers.text)
     check("SSO providers endpoint answers", providers.status_code == 200, providers.text)
 
     print("\nFirst administrator (invite link from the server shell)")
@@ -177,6 +193,47 @@ def run_flow(admin_email, with_llm):
     time.sleep(11)
     check("signed-out session is rejected by the backend", fresh.get("/api/session").status_code == 401)
 
+    print("\nAnyone signs up and gets a fresh, private workspace")
+    newbie = client()
+    signup = newbie.post("/api/auth/sign-up/email", json={"name": "Nia", "email": NEW_EMAIL, "password": PASSWORD_NEW})
+    check("a new person creates an account with their email", signup.status_code == 200, signup.text[:200])
+    me_new = newbie.get("/api/session").json().get("user", {})
+    check("new accounts are standard users", me_new.get("role") == "analyst", me_new)
+    check("their workspace starts empty (no one else's data)",
+          newbie.get("/api/explorer/datasets").json().get("datasets") == [], newbie.get("/api/explorer/datasets").text[:200])
+    check("no one else's conversations", newbie.get("/api/threads/get").json().get("threads") == [])
+    check("they cannot open the admin console", newbie.get("/api/admin/overview").status_code == 403)
+    check("sign-up cannot choose its own role",
+          client().post("/api/auth/sign-up/email", json={"name": "E", "email": "eve.e2e@example.test", "password": PASSWORD_NEW,
+                                                          "role": "admin"}).status_code in (200, 400)
+          and newbie.get("/api/session").json()["user"]["role"] == "analyst")
+
+    print("\nTwo-step verification (authenticator app) and passkeys")
+    enable = newbie.post("/api/auth/two-factor/enable", json={"password": PASSWORD_NEW})
+    check("turning on MFA returns a QR link and 10 backup codes",
+          enable.status_code == 200 and enable.json().get("totpURI", "").startswith("otpauth://") and len(enable.json().get("backupCodes", [])) == 10,
+          enable.text[:200])
+    uri = enable.json().get("totpURI", "") if enable.status_code == 200 else ""
+    confirm = newbie.post("/api/auth/two-factor/verify-totp", json={"code": totp(uri)}) if uri else None
+    check("first code from the app confirms it", confirm is not None and confirm.status_code == 200)
+    step1 = client()
+    first = step1.post("/api/auth/sign-in/email", json={"email": NEW_EMAIL, "password": PASSWORD_NEW})
+    check("password alone now asks for the second step", first.status_code == 200 and first.json().get("twoFactorRedirect") is True, first.text[:200])
+    check("no session before the code", step1.get("/api/session").status_code == 401)
+    check("a wrong code is refused", step1.post("/api/auth/two-factor/verify-totp", json={"code": "000000" if totp(uri) != "000000" else "111111"}).status_code == 401)
+    second = step1.post("/api/auth/two-factor/verify-totp", json={"code": totp(uri)})
+    check("the right code signs in", second.status_code == 200 and step1.get("/api/session").status_code == 200)
+    users_list = browser.get("/api/admin/users").json().get("users", [])
+    nia = next((u for u in users_list if u["username"] == NEW_EMAIL), {})
+    check("admin sees MFA is on for that person", nia.get("two_factor") is True, nia)
+    reset = browser.post(f"/api/admin/users/{NEW_EMAIL}/reset-mfa")
+    check("admin can reset MFA (lost phone)", reset.status_code == 200, reset.text[:200])
+    plain = client().post("/api/auth/sign-in/email", json={"email": NEW_EMAIL, "password": PASSWORD_NEW})
+    check("after the reset the password signs in again", plain.status_code == 200 and not plain.json().get("twoFactorRedirect"))
+    options = client().get("/api/auth/passkey/generate-authenticate-options")
+    check("passkey sign-in options are served for this site",
+          options.status_code == 200 and options.json().get("rpId") == "localhost", options.text[:200])
+
     if with_llm:
         print("\nChat about the new dataset (one real model call)")
         message = {"id": "u1", "role": "user", "content": "What is the total revenue by region?"}
@@ -217,6 +274,7 @@ def auth_env():
         "BETTER_AUTH_SECRET": SECRET,
         "AUTH_INTERNAL_SECRET": INTERNAL,
         "COOKIE_SECURE": "false",
+        "SELF_SIGNUP": "true",
     }
 
 

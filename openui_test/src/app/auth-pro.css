@@ -240,3 +240,202 @@
 @media (prefers-reduced-motion: reduce) {
   .auth-pro__card { animation: none; }
 }
+
+/* =========================================================
+   "auth-x": distinctive sign-in look. Soft aurora orbs behind a faint data
+   grid, a glassy card with a gradient hairline border, a segmented control
+   for Sign in / Create account, and a trust strip underneath.
+   ========================================================= */
+
+.qc-app.auth-x { isolation: isolate; overflow-x: hidden; }
+
+.auth-x__backdrop { position: fixed; inset: 0; z-index: -1; overflow: hidden; pointer-events: none; }
+
+.auth-x__orb {
+  position: absolute;
+  width: 46vmax;
+  height: 46vmax;
+  border-radius: 50%;
+  filter: blur(80px);
+  opacity: 0.55;
+  animation: auth-x-drift 22s ease-in-out infinite alternate;
+}
+
+.auth-x__orb--a {
+  top: -18vmax;
+  left: -12vmax;
+  background: radial-gradient(circle at 30% 30%, color-mix(in srgb, var(--qc-accent) 70%, #22d3ee), transparent 65%);
+}
+
+.auth-x__orb--b {
+  right: -16vmax;
+  bottom: -20vmax;
+  background: radial-gradient(circle at 60% 60%, color-mix(in srgb, var(--qc-accent) 55%, #f472b6), transparent 65%);
+  animation-delay: -11s;
+}
+
+[data-theme="light"] .auth-x__orb { opacity: 0.32; }
+
+.auth-x__grid {
+  position: absolute;
+  inset: 0;
+  background-image:
+    linear-gradient(color-mix(in srgb, var(--qc-ink) 6%, transparent) 1px, transparent 1px),
+    linear-gradient(90deg, color-mix(in srgb, var(--qc-ink) 6%, transparent) 1px, transparent 1px);
+  background-size: 44px 44px;
+  mask-image: radial-gradient(ellipse 60% 55% at 50% 45%, #000 20%, transparent 75%);
+}
+
+@keyframes auth-x-drift {
+  from { transform: translate3d(0, 0, 0) scale(1); }
+  to { transform: translate3d(6vmax, 4vmax, 0) scale(1.12); }
+}
+
+.auth-x__brand {
+  display: inline-flex;
+  align-items: center;
+  align-self: center;
+  gap: 10px;
+  color: var(--qc-ink);
+  text-decoration: none;
+}
+
+.auth-x__mark {
+  display: grid;
+  width: 40px;
+  height: 40px;
+  place-items: center;
+  border-radius: 12px;
+  background: linear-gradient(135deg, color-mix(in srgb, var(--qc-accent) 85%, #22d3ee), color-mix(in srgb, var(--qc-accent) 80%, #f472b6));
+  box-shadow: 0 8px 24px -8px color-mix(in srgb, var(--qc-accent) 70%, transparent);
+}
+
+.auth-x__mark img { border-radius: 8px; }
+
+.auth-x__wordmark { font-size: 21px; font-weight: 780; letter-spacing: -0.03em; }
+
+.auth-x__wordmark span {
+  margin-left: 1px;
+  background: linear-gradient(90deg, var(--qc-accent), color-mix(in srgb, var(--qc-accent) 50%, #f472b6));
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+/* Glass card with a gradient hairline border. */
+.auth-pro__card.auth-x__card {
+  position: relative;
+  border: 1px solid transparent;
+  border-radius: 20px;
+  background:
+    linear-gradient(var(--qc-panel-solid, var(--qc-panel)), var(--qc-panel-solid, var(--qc-panel))) padding-box,
+    linear-gradient(140deg,
+      color-mix(in srgb, var(--qc-accent) 55%, transparent),
+      color-mix(in srgb, var(--qc-line-strong) 100%, transparent) 40%,
+      color-mix(in srgb, #f472b6 35%, transparent)) border-box;
+  box-shadow:
+    0 1px 0 color-mix(in srgb, #fff 6%, transparent) inset,
+    0 30px 60px -28px color-mix(in srgb, var(--qc-ink) 35%, transparent);
+}
+
+.auth-x__card .auth-pro__title { font-size: 26px; letter-spacing: -0.025em; }
+
+.auth-x__badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 12px;
+  padding: 4px 10px;
+  border-radius: 99px;
+  background: color-mix(in srgb, var(--qc-accent) 12%, transparent);
+  color: var(--qc-accent);
+  font-size: 12px;
+  font-weight: 650;
+}
+
+/* Segmented control with a sliding thumb. */
+.auth-x__segment {
+  position: relative;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  margin-top: 22px;
+  padding: 4px;
+  border: 1px solid var(--qc-line);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--qc-ink) 4%, transparent);
+}
+
+.auth-x__segment button {
+  position: relative;
+  z-index: 1;
+  min-height: 36px;
+  border-radius: 9px;
+  color: var(--qc-ink-2);
+  font-size: 14px;
+  font-weight: 620;
+  transition: color 160ms ease;
+}
+
+.auth-x__segment button[aria-selected="true"] { color: var(--qc-ink); }
+.auth-x__segment button:focus-visible { outline: 2px solid var(--qc-focus, var(--qc-accent)); outline-offset: 1px; }
+
+.auth-x__segment-thumb {
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  left: 4px;
+  width: calc(50% - 4px);
+  border-radius: 9px;
+  background: var(--qc-panel-solid, var(--qc-panel));
+  box-shadow: 0 1px 3px color-mix(in srgb, var(--qc-ink) 18%, transparent);
+  transition: transform 260ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.auth-x__segment-thumb[data-right="1"] { transform: translateX(100%); }
+
+.auth-x .auth-pro__submit {
+  background: linear-gradient(135deg, var(--qc-accent), color-mix(in srgb, var(--qc-accent) 70%, #f472b6));
+  box-shadow: 0 10px 24px -12px color-mix(in srgb, var(--qc-accent) 80%, transparent);
+}
+
+.auth-x .auth-pro__submit:hover:not(:disabled) { filter: brightness(1.06); }
+.auth-x .auth-pro__submit:disabled { background: color-mix(in srgb, var(--qc-ink) 10%, transparent); box-shadow: none; }
+
+.auth-x__otp {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 24px !important;
+  letter-spacing: 0.5em;
+  text-align: center;
+}
+
+.auth-x__row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+
+.auth-x__back {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--qc-ink-2);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.auth-x__back:hover { color: var(--qc-ink); }
+
+.auth-x__trust {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px 16px;
+  margin: 0;
+  padding: 0;
+  color: var(--qc-ink-3);
+  font-size: 12px;
+  list-style: none;
+}
+
+.auth-x__trust li { display: inline-flex; align-items: center; gap: 5px; }
+
+@media (prefers-reduced-motion: reduce) {
+  .auth-x__orb { animation: none; }
+  .auth-x__segment-thumb { transition: none; }
+}

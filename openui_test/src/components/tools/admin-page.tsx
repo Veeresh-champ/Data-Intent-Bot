@@ -10,14 +10,15 @@ import {
   Coins,
   Copy,
   KeyRound,
-  Link2,
   LayoutDashboard,
+  Link2,
   LogOut,
   MessageSquare,
   RefreshCw,
   Search,
   ServerCog,
   ShieldCheck,
+  ShieldOff,
   ThumbsDown,
   ThumbsUp,
   UserPlus,
@@ -91,6 +92,8 @@ type AdminUser = {
   conversations: number;
   artifacts: number;
   api_keys: number;
+  two_factor?: boolean | null;
+  passkeys?: number | null;
 };
 
 type UserList = {
@@ -555,6 +558,17 @@ function UsersTab({ canManage }: { canManage: boolean }) {
     }
   };
 
+  const resetMfa = async (user: AdminUser) => {
+    if (!window.confirm(`Reset two-step verification for ${handle(user.username)}? Their authenticator, backup codes and passkeys are removed and they are signed out. Do this only after confirming who is asking (lost phone).`)) return;
+    try {
+      await send(`/api/admin/users/${encodeURIComponent(user.username)}/reset-mfa`, "POST");
+      setState({ error: "", ok: `${handle(user.username)} can sign in with their password and set up MFA again.` });
+      reload();
+    } catch (err) {
+      setState({ error: (err as Error).message, ok: "" });
+    }
+  };
+
   const counts = {
     all: data?.users.length ?? 0,
     active: data?.users.filter((u) => !u.disabled).length ?? 0,
@@ -656,6 +670,14 @@ function UsersTab({ canManage }: { canManage: boolean }) {
                             {user.disabled ? <XCircle size={12} /> : <CheckCircle2 size={12} />}
                             {user.disabled ? "Disabled" : "Active"}
                           </span>
+                          {betterAuth && (
+                            <span className={`qc-admin-mfa ${user.two_factor || user.passkeys ? "is-on" : ""}`}
+                              title={user.two_factor || user.passkeys
+                                ? `Two-step verification${user.two_factor ? " (app)" : ""}${user.passkeys ? ` · ${user.passkeys} passkey${user.passkeys === 1 ? "" : "s"}` : ""}`
+                                : "No two-step verification"}>
+                              {user.two_factor || user.passkeys ? <ShieldCheck size={12} /> : <ShieldOff size={12} />} MFA
+                            </span>
+                          )}
                         </td>
                         <td className="is-num">{formatValue(user.messages_14d)}</td>
                         <td className="is-num">{formatValue(user.conversations)}</td>
@@ -670,6 +692,11 @@ function UsersTab({ canManage }: { canManage: boolean }) {
                             ) : (
                               <button type="button" className="qc-icon-button" title="Set a new password" aria-label={`Set a new password for ${user.username}`} onClick={() => setResetFor(resetFor === user.username ? null : user.username)}>
                                 <KeyRound size={15} />
+                              </button>
+                            )}
+                            {betterAuth && (user.two_factor || Boolean(user.passkeys)) && (
+                              <button type="button" className="qc-icon-button" title="Reset two-step verification (lost phone)" aria-label={`Reset two-step verification for ${user.username}`} disabled={isMe} onClick={() => void resetMfa(user)}>
+                                <ShieldOff size={15} />
                               </button>
                             )}
                             <button type="button" className="qc-icon-button" title="Sign out everywhere" aria-label={`Sign ${user.username} out everywhere`} disabled={isMe || (!betterAuth && !user.signed_in)} onClick={() => void signOut(user)}>

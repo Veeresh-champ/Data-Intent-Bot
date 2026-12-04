@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import {
   BarChart3,
   Check,
@@ -19,8 +19,9 @@ import {
   UserRound,
 } from "lucide-react";
 
+import { SecurityTab } from "@/components/tools/security-settings";
 import { LoadState, ToolPage, useApi } from "@/components/tools/shared";
-import { authFetch, errorMessage, logout, type SessionUser } from "@/lib/api";
+import { authFetch, errorMessage, fetchAuthConfig, logout, type SessionUser } from "@/lib/api";
 import { formatValue } from "@/lib/geo";
 
 type Plan = {
@@ -59,6 +60,7 @@ type ThemeChoice = "light" | "dark" | "system";
 const TABS = [
   { id: "general", label: "General", icon: <Settings2 size={15} /> },
   { id: "account", label: "Account", icon: <UserRound size={15} /> },
+  { id: "security", label: "Security", icon: <ShieldCheck size={15} /> },
   { id: "billing", label: "Plan & billing", icon: <CreditCard size={15} /> },
   { id: "keys", label: "API keys", icon: <KeyRound size={15} /> },
   { id: "usage", label: "Usage", icon: <BarChart3 size={15} /> },
@@ -584,12 +586,19 @@ export function SettingsPage({
 }) {
   const [tab, setTab] = useState<TabId>("general");
   const { data, error, loading, reload } = useApi<Overview>("/api/account/overview");
+  // MFA and passkeys exist only with Better Auth accounts.
+  const [hasSecurity, setHasSecurity] = useState(false);
+  useEffect(() => {
+    let live = true;
+    fetchAuthConfig().then((config) => { if (live) setHasSecurity(config.provider === "better_auth"); }).catch(() => {});
+    return () => { live = false; };
+  }, []);
 
   return (
-    <ToolPage icon={<Settings2 size={13} />} eyebrow="Settings" title="Settings" description="Your preferences, account, plan and API access.">
+    <ToolPage icon={<Settings2 size={13} />} eyebrow="Settings" title="Settings" description="Your preferences, account, security, plan and API access.">
       <div className="qc-settings">
         <nav className="qc-settings__tabs" aria-label="Settings sections" role="tablist">
-          {TABS.map((item) => (
+          {TABS.filter((item) => item.id !== "security" || hasSecurity).map((item) => (
             <button
               key={item.id}
               type="button"
@@ -606,6 +615,8 @@ export function SettingsPage({
         <div className="qc-settings__panel" role="tabpanel">
           {tab === "general" ? (
             <GeneralTab theme={theme} onTheme={onTheme} models={models} model={model} onModel={onModel} />
+          ) : tab === "security" ? (
+            <SecurityTab />
           ) : (
             <>
               <LoadState loading={loading && !data} error={error} onRetry={reload} />

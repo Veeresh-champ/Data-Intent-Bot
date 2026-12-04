@@ -15,7 +15,11 @@ from backend.db import db  # noqa: E402  (uses MONGODB_URI / MONGODB_DB from .en
 
 ROOT = Path(__file__).resolve().parent.parent
 
-data_folder = ROOT / "data" / "kaggle_ecommerce"
+# Sample files are not kept in the project. Point SAMPLE_DATA_DIR at the folder
+# that holds them (default: the "queryable_datasets" folder on the Desktop).
+import os  # noqa: E402
+SAMPLE_DATA = Path(os.getenv("SAMPLE_DATA_DIR") or Path.home() / "OneDrive" / "Desktop" / "queryable_datasets")
+data_folder = SAMPLE_DATA / "kaggle_ecommerce"
 
 
 def convert_value(value):

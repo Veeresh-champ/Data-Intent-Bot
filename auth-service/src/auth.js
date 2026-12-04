@@ -3,7 +3,8 @@
 
 import { mongodbAdapter } from "@better-auth/mongo-adapter";
 import { betterAuth } from "better-auth";
-import { admin } from "better-auth/plugins";
+import { passkey } from "@better-auth/passkey";
+import { admin, twoFactor } from "better-auth/plugins";
 import { createAccessControl } from "better-auth/plugins/access";
 import { defaultStatements } from "better-auth/plugins/admin/access";
 
@@ -30,13 +31,14 @@ export function enabledProviders(config) {
 function socialProviders(config) {
   const providers = {};
   const { google, microsoft } = config.social ?? {};
-  // disableSignUp: single sign-on only signs in people who already have an
-  // account (created from an invite link). It never creates accounts.
+  // Invite-only (default): single sign-on only signs in people who already
+  // have an account. With SELF_SIGNUP it may create one (standard user).
+  const disableSignUp = !config.selfSignup;
   if (google) {
-    providers.google = { ...google, disableSignUp: true, prompt: "select_account" };
+    providers.google = { ...google, disableSignUp, prompt: "select_account" };
   }
   if (microsoft) {
-    providers.microsoft = { ...microsoft, disableSignUp: true, prompt: "select_account" };
+    providers.microsoft = { ...microsoft, disableSignUp, prompt: "select_account" };
   }
   return providers;
 }
@@ -59,8 +61,10 @@ export function createAuth(config, db, client) {
     database: mongodbAdapter(db, client ? { client } : {}),
     emailAndPassword: {
       enabled: true,
-      // No public registration: invite links create accounts server-side.
-      disableSignUp: true,
+      // Invite-only unless SELF_SIGNUP is on. New accounts always get the
+      // "analyst" role (the admin plugin does not accept a role from sign-up).
+      disableSignUp: !config.selfSignup,
+      autoSignIn: true,
       minPasswordLength: MIN_PASSWORD,
       maxPasswordLength: MAX_PASSWORD,
       revokeSessionsOnPasswordReset: true,
@@ -94,7 +98,15 @@ export function createAuth(config, db, client) {
       max: 100,
       customRules: {
         "/sign-in/email": { window: 60, max: 5 },
+        "/sign-up/email": { window: 3600, max: 5 },
         "/change-password": { window: 60, max: 5 },
+        // Second-step codes: few tries per IP (each sign-in challenge is also
+        // limited to a handful of attempts by the two-factor plugin itself).
+        "/two-factor/verify-totp": { window: 60, max: 5 },
+        "/two-factor/verify-backup-code": { window: 60, max: 5 },
+        "/two-factor/enable": { window: 60, max: 5 },
+        "/two-factor/disable": { window: 60, max: 5 },
+        "/passkey/verify-authentication": { window: 60, max: 10 },
       },
     },
     advanced: {
@@ -110,6 +122,23 @@ export function createAuth(config, db, client) {
         defaultRole: "analyst",
         adminRoles: ["admin"],
         bannedUserMessage: "This account is disabled. Contact your administrator.",
+      }),
+      // Multi-factor authentication: an authenticator-app code (TOTP) after the
+      // password, with one-time backup codes. Only email + password sign-in asks
+      // for it; passkeys are already two factors (device + biometric/PIN) and
+      // single sign-on relies on the company's own MFA.
+      twoFactor({
+        issuer: "Intent Bot",
+        backupCodeOptions: { amount: 10, length: 10, storeBackupCodes: "encrypted" },
+        twoFactorCookieMaxAge: 600,
+      }),
+      // Passkeys (WebAuthn): fingerprint, face or device PIN instead of a password.
+      // Bound to the frontend's host name, so they only work on this site.
+      passkey({
+        rpName: "Intent Bot",
+        rpID: new URL(config.frontendUrl).hostname,
+        origin: config.frontendUrl,
+        authenticatorSelection: { residentKey: "preferred", userVerification: "required" },
       }),
     ],
   });

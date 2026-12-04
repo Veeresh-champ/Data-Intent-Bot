@@ -488,8 +488,14 @@ def _briefing(rows, segments, drivers, pareto, revenue, streams):
     return " ".join(parts)
 
 
-_LAB_CACHE = {"at": 0.0, "value": None, "scope": None}
+# One tuple (at, value, scope), replaced as a whole: concurrent requests from
+# different users can never pair one user's scope with another user's value.
+_LAB_CACHE = {"entry": (0.0, None, None)}
 LAB_CACHE_SECONDS = 60
+
+
+def clear_lab_cache():
+    _LAB_CACHE["entry"] = (0.0, None, None)
 
 
 def lab():
@@ -501,11 +507,11 @@ def lab():
 
     # Cached per access scope, so one user's view is never served to another.
     scope = current_scope()
-    if (_LAB_CACHE["value"] is not None and _LAB_CACHE.get("scope") == scope
-            and time.monotonic() - _LAB_CACHE["at"] < LAB_CACHE_SECONDS):
-        return _LAB_CACHE["value"]
+    at, value, cached_scope = _LAB_CACHE["entry"]
+    if value is not None and cached_scope == scope and time.monotonic() - at < LAB_CACHE_SECONDS:
+        return value
     value = _build_lab()
-    _LAB_CACHE.update(at=time.monotonic(), value=value, scope=scope)
+    _LAB_CACHE["entry"] = (time.monotonic(), value, scope)
     return value
 
 

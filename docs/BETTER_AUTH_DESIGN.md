@@ -99,3 +99,23 @@ Frontend build: `AUTH_URL` (adds the `/api/auth/*` rewrite).
 
 The built-in `local` provider remains for development and the automated tests. With
 `APP_ENV=production` the backend refuses to start unless `AUTH_PROVIDER=better_auth`.
+
+## Added: open sign-up, MFA and passkeys
+
+* **Open sign-up (`SELF_SIGNUP=true`)**: "Create account" on the sign-in page and SSO may create
+  accounts. New accounts are always standard users (`analyst`; a role sent with sign-up is ignored),
+  rate-limited to 5 sign-ups per IP per hour, and start with an empty, private workspace. Default
+  `false` = invite-only as above. Without an email provider, an email typed at sign-up is not
+  verified; SSO emails are verified by the provider.
+* **Two-step verification (TOTP, Better Auth `twoFactor` plugin)**: turned on per person in
+  *Settings → Security* (password confirmation, QR code, first code confirms). Sign-in with a password
+  then returns `twoFactorRedirect` and no session until a valid 6-digit code or one of 10 encrypted,
+  single-use backup codes is given (10-minute challenge, attempt-limited, 5/min per IP). The session is
+  replaced when MFA settings change.
+* **Passkeys (WebAuthn, `@better-auth/passkey`)**: registered in *Settings → Security*, bound to the
+  frontend's host name (`rpID`) and origin, user verification required. Passkey sign-in skips the
+  password and TOTP (a passkey is already two factors). SSO sign-in relies on the provider's MFA.
+* **Admin "Reset MFA"** (`POST /api/admin/users/{email}/reset-mfa` → `/internal/users/reset-mfa`):
+  removes authenticator, backup codes and passkeys, signs the person out everywhere, audited.
+
+Setup and day-to-day use: SIGN_IN_SETUP_AND_USAGE.md.

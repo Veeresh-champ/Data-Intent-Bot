@@ -56,7 +56,8 @@ class FakeAuthService:
                 if account["email"] == json["email"]:
                     account["role"] = json["role"]
             return 200, {"ok": True}
-        if path in ("/internal/users/ban", "/internal/users/unban", "/internal/users/revoke-sessions"):
+        if path in ("/internal/users/ban", "/internal/users/unban", "/internal/users/revoke-sessions",
+                    "/internal/users/reset-mfa"):
             return 200, {"ok": True}
         if path == "/internal/users/reset-link":
             return 201, {"email": json["email"], "expires_at": "2099-01-01T00:00:00+00:00",
@@ -199,3 +200,12 @@ def test_api_key_of_better_auth_user_works_without_cookie(as_user):
     secret = alice.post("/api/account/keys", json={"name": "cli"}).json()["key"]
     client = as_user(None)
     assert client.get("/api/threads/get", headers={"Authorization": f"Bearer {secret}"}).status_code == 200
+
+
+def test_reset_mfa_is_admin_only_and_audited(as_user, fake_service, mongo):
+    assert as_user("tok-manager").post("/api/admin/users/alice@example.com/reset-mfa").status_code == 403
+    admin = as_user("tok-admin")
+    assert admin.post("/api/admin/users/alice@example.com/reset-mfa").status_code == 200
+    assert ("POST", "/internal/users/reset-mfa", {"email": "alice@example.com"}) in fake_service.calls
+    assert mongo["audit_log"].find_one({"action": "user.mfa_reset", "target": "alice@example.com"})
+    assert admin.post("/api/admin/users/nobody@example.com/reset-mfa").status_code == 404

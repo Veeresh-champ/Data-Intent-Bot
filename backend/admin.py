@@ -17,6 +17,7 @@ With AUTH_PROVIDER=better_auth, accounts live in the Better Auth service:
     POST   /api/admin/invites                      -> new one-time invite link (name, role)
     DELETE /api/admin/invites/{id}                 -> revoke an open invite
     POST   /api/admin/users/{username}/reset-link  -> one-time password link to share
+    POST   /api/admin/users/{username}/reset-mfa   -> remove MFA and passkeys (lost phone)
 and creating users with a password (POST /users, POST /users/{u}/password) is
 replaced by those links. Role, disable (ban) and sign-out are forwarded to the
 auth service with the admin's own session, so Better Auth checks the
@@ -253,6 +254,9 @@ def _public_user(doc, usage_14d, last_day, conversations, artifact_counts, key_c
         "conversations": conversations.get(username, 0),
         "artifacts": artifact_counts.get(username, 0),
         "api_keys": key_counts.get(username, 0),
+        # Better Auth only (None with the built-in login, which has no MFA)
+        "two_factor": doc.get("two_factor"),
+        "passkeys": doc.get("passkeys"),
     }
 
 
@@ -273,6 +277,8 @@ def _ba_users(request):
             "role": account.get("role") if account.get("role") in ROLES else "analyst",
             "plan": local.get("plan"),
             "disabled": bool(account.get("banned")),
+            "two_factor": bool(account.get("two_factor")),
+            "passkeys": int(account.get("passkeys") or 0),
             "created_at": account.get("created_at"),
             "last_seen": local.get("last_seen"),
         })
@@ -597,3 +603,17 @@ def create_reset_link(username: str, request: Request, admin=Depends(require_adm
     keys = revoke_api_keys(username)
     _audit(admin, "user.password_link", username, {"api_keys_revoked": keys})
     return body
+
+
+@router.post("/users/{username}/reset-mfa")
+def reset_mfa(username: str, request: Request, admin=Depends(require_admin)):
+    """Lost phone: remove the person's authenticator, backup codes and passkeys.
+
+    They are signed out everywhere and sign in again with their password, then
+    set MFA up again in Settings."""
+
+    _require_better_auth()
+    _ba_target(request, username)
+    _ba_forward(request, "reset-mfa", {"email": username}, "Could not reset MFA.")
+    _audit(admin, "user.mfa_reset", username, {})
+    return {"ok": True}

@@ -10,7 +10,11 @@ from backend.db import db  # noqa: E402  (uses MONGODB_URI / MONGODB_DB from .en
 ROOT = Path(__file__).resolve().parent.parent
 
 # read the complete csv file
-df = pd.read_csv(ROOT / "data" / "span_companies.csv")
+# Sample files are not kept in the project. Point SAMPLE_DATA_DIR at the folder
+# that holds them (default: the "queryable_datasets" folder on the Desktop).
+import os  # noqa: E402
+SAMPLE_DATA = Path(os.getenv("SAMPLE_DATA_DIR") or Path.home() / "OneDrive" / "Desktop" / "queryable_datasets")
+df = pd.read_csv(SAMPLE_DATA / "span_companies.csv")
 
 # select the collection
 collection = db["span_companies"]

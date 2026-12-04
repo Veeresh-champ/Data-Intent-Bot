@@ -122,14 +122,21 @@ export function OnboardingScreen({ kind }: { kind: OnboardingKind }) {
   const ready = kind === "invite" ? Boolean(invite) : Boolean(reset);
 
   return (
-    <main className="qc-app auth auth-pro" data-theme={theme}>
+    <main className="qc-app auth auth-pro auth-x" data-theme={theme}>
+      <div className="auth-x__backdrop" aria-hidden="true">
+        <span className="auth-x__orb auth-x__orb--a" />
+        <span className="auth-x__orb auth-x__orb--b" />
+        <span className="auth-x__grid" />
+      </div>
       <div className="auth-pro__column">
-        <a className="auth-pro__brand" href="/login">
-          <img src={theme === "dark" ? "/queryable-logo-dark.svg" : "/queryable-logo-light.svg"} alt="" width={36} height={36} />
-          <span>Queryable <span className="auth-brand__accent">Chatbot</span></span>
+        <a className="auth-x__brand" href="/login">
+          <span className="auth-x__mark" aria-hidden="true">
+            <img src={theme === "dark" ? "/queryable-logo-dark.svg" : "/queryable-logo-light.svg"} alt="" width={28} height={28} />
+          </span>
+          <span className="auth-x__wordmark">Intent<span>Bot</span></span>
         </a>
 
-        <section className="auth-pro__card" aria-labelledby={`${ids}-title`}>
+        <section className="auth-pro__card auth-x__card" aria-labelledby={`${ids}-title`}>
           <h1 id={`${ids}-title`} className="auth-pro__title">{done ? "Password updated" : title}</h1>
 
           {checking && <p className="auth-pro__subtitle" role="status">Checking your link…</p>}

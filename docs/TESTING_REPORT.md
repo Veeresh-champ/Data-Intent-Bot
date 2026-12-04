@@ -7,13 +7,13 @@ Node 22, MongoDB 7 (local standalone).
 
 | Suite | Command | Result |
 |---|---|---|
-| Backend (FastAPI) | `.venv/Scripts/python -m pytest -p no:cacheprovider` | **412 passed**, 0 failed |
-| Auth service (Better Auth) | `cd auth-service && npm test` | **17 passed**, 0 failed |
+| Backend (FastAPI) | `.venv/Scripts/python -m pytest -p no:cacheprovider` | **415 passed**, 0 failed |
+| Auth service (Better Auth) | `cd auth-service && npm test` | **28 passed**, 0 failed |
 | Frontend types | `cd openui_test && npm run typecheck` | **0 errors** |
 | Frontend lint | `npm run lint` | **0 errors**, 10 warnings (pre-existing unused types) |
 | Frontend production build | `next build` (inside the e2e run) | **succeeded** |
-| Live end-to-end | `python -m scripts.e2e_better_auth --admin-email <test email>` | **44 / 44 checks passed** |
-| Live end-to-end + real chat | same with `--with-llm --skip-build` | **47 / 47 checks passed** |
+| Live end-to-end | `python -m scripts.e2e_better_auth --admin-email <test email>` | **60 / 60 checks passed** (includes open sign-up, MFA, passkeys) |
+| Live end-to-end + real chat | same with `--with-llm --skip-build` (earlier run, before MFA was added) | **47 / 47 checks passed** |
 | Dependency audit | `cd auth-service && npm audit` | 0 vulnerabilities |
 
 Live tests marked `live` (real OpenRouter calls) are excluded from the default pytest run. The optional
@@ -49,6 +49,9 @@ frontend build, two throwaway databases dropped afterwards, all requests through
 | `tests/test_better_auth_mode.py` (13) | session resolve and mirror, 401/503, local login off, caching, conversation isolation, manager read-only, invites, role guards, ban revokes keys, reset link audit, API keys |
 | `tests/test_hardening.py` (43) | agent map scope, A2A task ownership, CSRF on /ask and /a2a, remote images and injection in generated UI, PII on secondary reads, internal/staging collections, private uploads, neutral name collision, explorer PII filters, cleanup on delete, opportunity intent |
 | `tests/test_production_config.py` (3) | production guard for unsafe settings |
+| `tests/test_concurrent_users.py` (2) | three people in parallel, interleaved requests: each sees only their own datasets, rows and conversations; per-request dataset scope under threads |
+| `auth-service/test/mfa.test.js` (7) | MFA enable/confirm, no session without code, wrong/right code, backup code once, admin reset MFA, passkey options bound to the site |
+| `auth-service/test/signup.test.js` (4) | open sign-up: standard role only, no role injection, duplicate/weak/cross-site refused, admin endpoints still blocked |
 | `tests/test_agent_api.py` (+2) | MCP UI escaping / no external loads, MCP HTTP bearer token |
 
 ## Not tested

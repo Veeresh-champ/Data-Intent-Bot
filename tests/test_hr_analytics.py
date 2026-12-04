@@ -5,7 +5,7 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
-CSV = Path(__file__).resolve().parent.parent / "data" / "ibm_hr" / "WA_Fn-UseC_-HR-Employee-Attrition.csv"
+CSV = Path(__file__).resolve().parent / "fixtures" / "WA_Fn-UseC_-HR-Employee-Attrition.csv"
 
 
 @pytest.fixture()
@@ -19,12 +19,12 @@ def ibm_hr(mongo):
                for row in pd.read_csv(CSV, encoding="utf-8-sig").to_dict("records")]
     mongo[hr_analytics.COLLECTION].insert_many(records)
     hr_analytics.clear_cache()
-    analytics._LAB_CACHE["value"] = None
+    analytics.clear_lab_cache()
     clear_schema_cache()
     yield mongo[hr_analytics.COLLECTION]
     mongo.drop_collection(hr_analytics.COLLECTION)
     hr_analytics.clear_cache()
-    analytics._LAB_CACHE["value"] = None
+    analytics.clear_lab_cache()
     clear_schema_cache()
 
 

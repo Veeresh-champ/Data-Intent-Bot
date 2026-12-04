@@ -111,7 +111,7 @@ def invalidate_caches():
         from backend import analytics, chat_service
 
         chat_service._QUERY_CACHE.clear()
-        analytics._LAB_CACHE.update(at=0.0, value=None, scope=None)
+        analytics.clear_lab_cache()
     except Exception:  # noqa: BLE001 - caches expire on their own anyway
         pass
 
