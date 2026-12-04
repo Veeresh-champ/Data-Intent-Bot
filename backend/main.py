@@ -17,9 +17,9 @@ from backend.admin import require_admin
 from backend.auth import require_user
 from backend.chat_service import ChatRun, model_options, with_heartbeat
 from backend.config import production_problems, settings
-from backend.db import db, ping, project_scope
+from backend.db import ping, project_scope
 from backend.guardrails import GuardrailViolation, check_question
-from backend import analytics, dashboard, hr_analytics, insights, project_lab
+from backend import dashboard, insights, project_lab
 from backend import auto_insights, monitors, saved_questions, web_research
 from backend.langchain_agent import run_langchain_agent
 from backend.jev_router import route_question
@@ -325,27 +325,7 @@ def _data_call(function, *args, **kwargs):
                                                      "message": "The database is not reachable right now."})
 
 
-DATASETS = {"span": (insights.overview, analytics.lab), "ibm_hr": (hr_analytics.overview, hr_analytics.lab)}
 # The collection each fixed dashboard reads; the user must be allowed to read it.
-DATASET_COLLECTIONS = {"span": "span_companies", "ibm_hr": "ibm_hr_employees"}
-
-
-def _dataset(name):
-    if name not in DATASETS:
-        raise HTTPException(status_code=400, detail={"code": "bad_request",
-                                                     "message": f"Unknown dataset. Use one of: {', '.join(DATASETS)}."})
-    return DATASETS[name]
-
-
-@app.get("/api/datasets")
-async def datasets(user=Depends(require_user)):
-    """Datasets the Insights dashboard and Analytics lab can switch between."""
-
-    allowed = await asyncio.to_thread(projects.allowed_collections, user, None)
-    every = await asyncio.to_thread(hr_analytics.datasets)
-    return {"datasets": [d for d in every if DATASET_COLLECTIONS.get(d["id"]) in allowed]}
-
-
 async def _scoped(user, project, function, *args):
     """Run a data helper limited to what this user may read (and the chosen project).
 
@@ -356,37 +336,6 @@ async def _scoped(user, project, function, *args):
     allowed = await asyncio.to_thread(projects.allowed_collections, user, project or None)
     with project_scope(allowed):
         return await asyncio.to_thread(_data_call, function, *args)
-
-
-async def _scoped_dataset(user, project, dataset, function):
-    """Like _scoped, but refuses when the dashboard's collection is outside the
-    user's projects (restricted, switched off, or not in the chosen project)."""
-
-    allowed = await asyncio.to_thread(projects.allowed_collections, user, project or None)
-    name = DATASET_COLLECTIONS[dataset]
-    # A collection that does not exist has nothing to leak (the dashboard shows
-    # an empty state); an existing one must be inside the user's projects.
-    if name not in allowed and name in await asyncio.to_thread(db.list_collection_names):
-        raise HTTPException(status_code=404, detail={"code": "not_available",
-                                                     "message": "This dataset is not available to you."})
-    with project_scope(allowed):
-        return await asyncio.to_thread(_data_call, function)
-
-
-@app.get("/api/insights/overview")
-async def insights_overview(dataset: str = "span", project: str | None = None, user=Depends(require_user)):
-    """KPI tiles, chart panels, maps and headline insights for the dashboard."""
-
-    overview, _ = _dataset(dataset)
-    return await _scoped_dataset(user, project, dataset, overview)
-
-
-@app.get("/api/analytics/lab")
-async def analytics_lab(dataset: str = "span", project: str | None = None, user=Depends(require_user)):
-    """Relationship views, statistics and forecast for the Analytics lab page."""
-
-    _, lab = _dataset(dataset)
-    return await _scoped_dataset(user, project, dataset, lab)
 
 
 @app.get("/api/analytics/project-lab")

@@ -18,7 +18,7 @@ from fastapi import APIRouter, Depends
 
 from backend import projects
 from backend.admin import require_member
-from backend.config import SEPARATE_DATASET_COLLECTIONS, settings
+from backend.config import settings
 from backend.data_catalog import uploaded_names
 from backend.db import read_db
 from backend.schema_discovery import get_schema
@@ -37,12 +37,7 @@ def _collections(user):
     out = []
     for name in sorted(allowed):
         fields = list(schema.get(name, {}))
-        if name in uploads:
-            kind = "upload"
-        elif name in SEPARATE_DATASET_COLLECTIONS:
-            kind = "hr"
-        else:
-            kind = "sample"
+        kind = "upload" if name in uploads else "sample"
         out.append({
             "id": f"data:{name}",
             "name": name,

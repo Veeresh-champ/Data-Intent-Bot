@@ -166,7 +166,7 @@ def run_flow(admin_email, with_llm):
     groups = browser.get("/api/saved-questions/suggestions").json()
     check("no starter questions built from old data", not groups.get("groups"), groups)
     check("no sample projects", browser.get("/api/projects").json().get("projects", []) == [])
-    check("legacy SPAN/IBM dashboards list nothing", browser.get("/api/datasets").json() in ([], {"datasets": []}))
+    check("no built-in datasets (their endpoint is gone)", browser.get("/api/datasets").status_code == 404)
 
     print("\nUpload a new dataset")
     csv = b"region,product,revenue,units\nNorth,Widget,1200,10\nSouth,Widget,800,7\nNorth,Gadget,1500,5\nEast,Gadget,600,4\n"

@@ -197,11 +197,6 @@ def openrouter_routing(model):
     return {"models": chain[:3]} if len(chain) > 1 else {}
 
 
-# The IBM HR attrition dataset (scripts/import_ibm_hr.py). The chatbot can
-# query it like any business collection, but the Insights dashboard and the
-# Analytics lab show it as its own dataset, never mixed into the default view.
-IBM_HR_COLLECTION = "ibm_hr_employees"
-SEPARATE_DATASET_COLLECTIONS = frozenset({IBM_HR_COLLECTION})
 
 # Collections that belong to the application itself. They are never exposed
 # to schema discovery, query generation or the query validator.

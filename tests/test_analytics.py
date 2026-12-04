@@ -24,24 +24,6 @@ def test_pareto_finds_the_eighty_percent_point():
     assert result["curve"][-1]["y"] == 1
 
 
-def test_lab_endpoint_returns_every_view(logged_in):
-    response = logged_in.get("/api/analytics/lab")
-    assert response.status_code == 200
-    body = response.json()
-    for key in ("kpis", "flow", "network", "chord", "heatmap", "scatter", "pareto", "outliers", "segments", "drivers", "briefing", "insights"):
-        assert key in body
-    assert body["kpis"][0]["value"] == 9000.0
-    assert len(body["scatter"]["points"]) == 3
-    # Missing labels are grouped as "Unknown" instead of failing.
-    assert {p["industry"] for p in body["scatter"]["points"]} == {"Unknown"}
-    links = {(link["source"], link["target"]) for link in body["flow"]["links"]}
-    assert ("c:India", "i:Unknown") in links
-
-
-def test_lab_requires_login(app_client):
-    assert app_client.get("/api/analytics/lab").status_code == 401
-
-
 def test_count_answer_gets_share_and_spend_context(mongo):
     from backend.analytics import answer_analysis
 
@@ -113,12 +95,3 @@ def test_eta_squared_measures_explained_variance():
     assert _eta_squared(["a", "b", "a", "b"], [1, 1, 5, 5]) == pytest.approx(0.0)
 
 
-def test_lab_has_segments_drivers_and_briefing(logged_in):
-    from backend import analytics
-
-    analytics.clear_lab_cache()
-    body = logged_in.get("/api/analytics/lab").json()
-    assert body["segments"] and all(s["companies"] > 0 for s in body["segments"])
-    assert {p["segment"] for p in body["scatter"]["points"]} <= {s["name"] for s in body["segments"]}
-    assert {d["factor"] for d in body["drivers"]["spend"]} == {"Company size", "Industry", "Country", "HR tool", "Tech category", "Deployment"}
-    assert body["briefing"].startswith("3 companies spend")

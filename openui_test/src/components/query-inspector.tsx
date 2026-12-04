@@ -75,7 +75,7 @@ function ProvenancePanel({ data }: { data: Provenance }) {
                 {d.source === "upload"
                   ? [d.filename, d.sheet ? `sheet ${d.sheet}` : null, d.imported_by ? `imported by ${d.imported_by}` : null,
                      d.imported_at ? new Date(d.imported_at).toLocaleString() : null].filter(Boolean).join(" · ")
-                  : "built-in collection"}
+                  : "shared collection"}
                 {typeof d.rows === "number" ? ` · ${d.rows.toLocaleString()} rows` : ""}
               </span>
             </div>

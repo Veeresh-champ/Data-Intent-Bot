@@ -1,7 +1,6 @@
-"""Analytics lab for any project (VAF samples and future uploads).
+"""Analytics lab for any project (any uploaded datacards).
 
-The SPAN and IBM HR labs (``analytics.lab`` / ``hr_analytics.lab``) are built
-for those two fixed schemas. This one works from field roles
+This lab works from field roles
 (``backend.profiling``) and the opportunity engine, so any company-level
 project gets the same depth: one record per account with its size and
 financial percentile, capabilities and the use cases it qualifies for, plus

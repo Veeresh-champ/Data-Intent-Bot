@@ -41,7 +41,7 @@ const POS: Record<string, [number, number]> = {
   answer: [1100, 160],
 };
 
-const KIND_LABEL: Record<DataNode["kind"], string> = { sample: "Built-in", hr: "HR dataset", upload: "Uploaded" };
+const KIND_LABEL: Record<DataNode["kind"], string> = { sample: "Shared", hr: "Shared", upload: "Uploaded" };
 const STATUS_LABEL: Record<Agent["status"], string> = { live: "Live", off: "Off", needs_key: "Needs API key" };
 
 function edgePath(a: [number, number], b: [number, number], from: string, to: string) {

@@ -3,7 +3,6 @@
 import { useEffect, useState } from "react";
 import { FolderKanban, LayoutDashboard, Lightbulb, Sparkles } from "lucide-react";
 
-import { ClassicInsightsPage } from "@/components/tools/classic-insights-page";
 import { LoadState, ToolPage, useApi, useAsk } from "@/components/tools/shared";
 import { ChartCard, type ChartSpec } from "@/components/viz/charts";
 import { CountUp } from "@/components/lab/shared";
@@ -127,8 +126,6 @@ export function InsightsPage() {
       }
     >
       <Dashboard />
-      {/* The original built-in overview; renders nothing unless its dataset is present. */}
-      <ClassicInsightsPage embedded />
     </ToolPage>
   );
 }

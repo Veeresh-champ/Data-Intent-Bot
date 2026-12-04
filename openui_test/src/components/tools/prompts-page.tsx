@@ -9,54 +9,6 @@ import { authFetch, errorMessage } from "@/lib/api";
 type Suggestions = { groups: { dataset: string; label: string; questions: string[] }[] };
 type Saved = { questions: { id: string; question: string; title: string; mine: boolean; shared: boolean }[] };
 
-// Curated examples for the optional sample datasets; each group is shown only
-// when every dataset it is about is available to the user (`needs`), so a
-// fresh database shows none of them.
-const LIBRARY: { group: string; icon: React.ReactNode; needs: string[]; prompts: string[] }[] = [
-  {
-    group: "Geography",
-    needs: ["span_companies"],
-    icon: <Globe2 size={15} />,
-    prompts: [
-      "Show the number of companies per country",
-      "Which country has the highest total HR tech spend?",
-      "Show the number of customers per country",
-      "Which country does Professional Services Company 001 belong to?",
-      "Compare average HR tech spend in India, Germany and Canada",
-    ],
-  },
-  {
-    group: "Companies & HR tech",
-    needs: ["span_companies"],
-    icon: <Building2 size={15} />,
-    prompts: [
-      "Compare the average annual HR technology spend by deployment type",
-      "Which HR technologies are used by the most companies? Show the top 8",
-      "Total HR tech spend by industry",
-      "Which industries have the largest average employee count?",
-    ],
-  },
-  {
-    group: "Sales & orders",
-    needs: ["orders", "products"],
-    icon: <ShoppingCart size={15} />,
-    prompts: [
-      "How many orders are there in each order status?",
-      "Show the number of products per category",
-      "What is the average order quantity per product?",
-    ],
-  },
-  {
-    group: "Trends",
-    needs: ["sales_cleaned", "customers"],
-    icon: <TrendingUp size={15} />,
-    prompts: [
-      "Show total revenue per month in 2024 from sales",
-      "Which month had the highest revenue?",
-      "How many customers signed up per month?",
-    ],
-  },
-];
 
 function PromptCard({ prompt, onAsk, onRemove }: { prompt: string; onAsk: (p: string) => void; onRemove?: () => void }) {
   return (
@@ -118,7 +70,6 @@ export function PromptsPage() {
   const [filter, setFilter] = useState("");
   const needle = filter.trim().toLowerCase();
   const suggestions = useApi<Suggestions>("/api/saved-questions/suggestions");
-  const available = new Set((suggestions.data?.groups ?? []).map((g) => g.dataset));
 
   return (
     <ToolPage
@@ -150,25 +101,6 @@ export function PromptsPage() {
               <h2 className="qc-section-title"><Database size={15} /> {group.label}</h2>
               <div className="qc-prompt-grid">
                 {prompts.map((prompt) => <PromptCard key={prompt} prompt={prompt} onAsk={ask} />)}
-              </div>
-            </section>
-          );
-        })}
-        {LIBRARY.filter((group) => group.needs.every((name) => available.has(name))).map((group) => {
-          const prompts = group.prompts.filter((p) => !needle || p.toLowerCase().includes(needle));
-          if (!prompts.length) return null;
-          return (
-            <section key={group.group} className="qc-prompt-group">
-              <h2 className="qc-section-title">
-                {group.icon} {group.group}
-              </h2>
-              <div className="qc-prompt-grid">
-                {prompts.map((prompt) => (
-                  <button key={prompt} type="button" className="qc-prompt-card" onClick={() => ask(prompt)}>
-                    <span>{prompt}</span>
-                    <ArrowUpRight size={15} />
-                  </button>
-                ))}
               </div>
             </section>
           );

@@ -169,7 +169,6 @@ function DatasetLibrary({
   const groups: { title: string; items: DatasetInfo[] }[] = [
     { title: "My uploads", items: visible.filter((d) => d.source === "upload" && d.owner === username) },
     { title: "Shared uploads", items: visible.filter((d) => d.source === "upload" && d.owner !== username) },
-    { title: "Built-in datasets", items: visible.filter((d) => d.source === "sample") },
   ];
 
   const item = (d: DatasetInfo, nested = false) => (

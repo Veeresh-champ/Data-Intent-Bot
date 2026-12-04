@@ -100,26 +100,9 @@ python -m venv .venv
 pip install -r requirements-dev.txt
 ```
 
-### 4. Load the sample data into MongoDB
+### 4. Data
 
-```bash
-python -m scripts.import_span_companies     # 500 companies         -> span_companies
-python -m scripts.import_ibm_hr             # 1,470 employees       -> ibm_hr_employees
-python -m scripts.import_kaggle_ecommerce   # customers, orders ... -> 5 collections
-```
-
-Each script replaces its collections, so it is safe to run again.
-
-Optional: load the VAF samples workbook (one dataset per industry sheet, in the project "VAF samples"):
-
-```bash
-python -m scripts.import_vaf_workbook "path/to/VAF samples.xlsx" --dry-run   # quality report only
-python -m scripts.import_vaf_workbook "path/to/VAF samples.xlsx"             # all six sheets
-python -m scripts.import_vaf_workbook "path/to/file.xlsx" --sheet "2_Insurance"             # one industry
-python -m scripts.import_vaf_workbook "path/to/file.xlsx" --remove                          # undo
-```
-
-On first start the backend creates default projects for the sample data (SPAN HR-tech market, E-commerce sales, People analytics).
+There is no built-in data. Each person uploads their own CSV or Excel datacards in the app (drag a file onto the page, or *Data catalog → Upload*) and asks questions about them.
 
 ### 5. Run the app
 
@@ -158,16 +141,7 @@ cp .env.example .env              # set OPENROUTER_API_KEY
 docker compose up --build -d      # MongoDB + backend + frontend
 ```
 
-Load the sample data from your machine (MongoDB is published on `127.0.0.1:27017`; set `MONGO_PORT` in `.env` if that port is taken):
-
-```bash
-pip install -r requirements-dev.txt
-python -m scripts.import_span_companies
-python -m scripts.import_ibm_hr
-python -m scripts.import_kaggle_ecommerce
-```
-
-Then open <http://localhost:3000>. To create an admin user inside the container:
+MongoDB is published on `127.0.0.1:27017` (set `MONGO_PORT` in `.env` if that port is taken). Then open <http://localhost:3000>. To create an admin user inside the container:
 
 ```bash
 docker compose exec backend python -m scripts.create_user admin --role admin
@@ -185,11 +159,7 @@ For production, keep `ALLOW_SIGNUP=false` (the default) and `COOKIE_SECURE=true`
 | Backend (FastAPI) | Render (free, Docker) | [`render.yaml`](render.yaml) |
 | Frontend (Next.js) | Cloudflare Workers via OpenNext | [`openui_test/wrangler.jsonc`](openui_test/wrangler.jsonc) |
 
-1. **Atlas:** create a free cluster, a database user, and allow network access from `0.0.0.0/0`. Load the data from your machine:
-   ```bash
-   MONGODB_URI="mongodb+srv://..." python -m scripts.import_span_companies   # same for import_ibm_hr, import_kaggle_ecommerce
-   MONGODB_URI="mongodb+srv://..." python -m scripts.create_user admin --role admin
-   ```
+1. **Atlas:** create a free cluster, a database user, and allow network access from `0.0.0.0/0`. No data needs loading: people upload their own datacards.
 2. **Render:** Dashboard → New → Blueprint → pick this repo. Fill in `MONGODB_URI`, `OPENROUTER_API_KEY` and `FRONTEND_URL` (the Cloudflare URL from step 3; update it after the first deploy).
 3. **Cloudflare:** the GitHub workflow does not deploy automatically; run **Actions → Deploy to Cloudflare → Run workflow** after adding the `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` secrets. Alternatively, with **Git builds**: connect this repo to a Worker named `queryable-chatbot` with Root directory `/`, no build command, and deploy command `npx wrangler deploy`. The root [`wrangler.jsonc`](wrangler.jsonc) builds `openui_test/` with OpenNext and deploys it. The `/api/*` rewrite is fixed at build time, so add a build variable `BACKEND_URL` set to your Render URL (it defaults to `https://queryable-chatbot-api.onrender.com`).
 
@@ -313,7 +283,7 @@ Intent-Bot/
 │   ├── auth.py, account.py, threads.py, feedback.py
 │   ├── artifacts.py         saved charts/maps/queries (Artifacts library)
 │   ├── admin.py             admin console API
-│   ├── insights.py, analytics.py, hr_analytics.py, geo.py
+│   ├── insights.py, analytics.py, geo.py
 │   ├── projects.py          projects, on/off, access control, tags
 │   ├── profiling.py         field roles + one record per account
 │   ├── dashboard.py         auto-built project/dataset charts

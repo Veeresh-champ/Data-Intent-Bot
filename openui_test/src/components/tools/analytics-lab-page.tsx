@@ -48,7 +48,6 @@ import {
   type WaffleRow,
 } from "@/components/lab/project";
 import { CountUp, series, useReveal, type Kpi } from "@/components/lab/shared";
-import { ClassicLabPage } from "@/components/tools/classic-lab-page";
 import { AskButton, LoadState, ToolPage, useApi } from "@/components/tools/shared";
 import { useUsableProject } from "@/lib/project";
 import { useLocalStorage } from "@/lib/use-browser";
@@ -186,8 +185,6 @@ export function AnalyticsLabPage() {
       >
         {!chosen && <p className="qc-muted">No project with data is available to you yet. Upload a dataset to see its views here.</p>}
         {chosen && <ProjectLab key={chosen.id} projectId={chosen.id} name={chosen.name} />}
-        {/* The original built-in views; render nothing unless their dataset is present. */}
-        <ClassicLabPage embedded />
       </ToolPage>
     </div>
   );

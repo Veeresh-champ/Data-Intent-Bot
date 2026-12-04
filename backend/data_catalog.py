@@ -107,11 +107,10 @@ def invalidate_caches():
 
     invalidate_project_cache()
     clear_schema_cache()
-    try:  # local imports: both modules import this one
-        from backend import analytics, chat_service
+    try:  # local import: chat_service imports this module
+        from backend import chat_service
 
         chat_service._QUERY_CACHE.clear()
-        analytics.clear_lab_cache()
     except Exception:  # noqa: BLE001 - caches expire on their own anyway
         pass
 

@@ -221,7 +221,7 @@ function DatasetCard({
       </header>
       <div className="qc-tags">
         <code>{dataset.name}</code>
-        <span className={`qc-catalog__badge qc-catalog__badge--${dataset.source ?? "sample"}`}>{dataset.source === "upload" ? "Uploaded" : "Built-in"}</span>
+        {dataset.source === "upload" && <span className="qc-catalog__badge qc-catalog__badge--upload">Uploaded</span>}
         {dataset.temporary && (
           <span className="qc-tag" title="Uploaded with 'Use without saving'">
             <Clock size={11} /> Temporary{dataset.expires_at ? ` · until ${new Date(dataset.expires_at).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}` : ""}
