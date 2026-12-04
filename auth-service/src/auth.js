@@ -3,12 +3,14 @@
 
 import { mongodbAdapter } from "@better-auth/mongo-adapter";
 import { betterAuth } from "better-auth";
+import { createAuthMiddleware } from "better-auth/api";
 import { passkey } from "@better-auth/passkey";
-import { admin, twoFactor } from "better-auth/plugins";
+import { admin, emailOTP, twoFactor } from "better-auth/plugins";
 import { createAccessControl } from "better-auth/plugins/access";
 import { defaultStatements } from "better-auth/plugins/admin/access";
 
 import { COOKIE_PREFIX, MAX_PASSWORD, MIN_PASSWORD } from "./config.js";
+import { createMailer } from "./mailer.js";
 
 // Permissions checked by Better Auth itself on its /admin/* endpoints.
 // The FastAPI backend repeats the role check for its own routes.
@@ -52,6 +54,7 @@ function trustedProviders(config) {
 }
 
 export function createAuth(config, db, client) {
+  const sendMail = createMailer(config);
   return betterAuth({
     appName: "Intent Bot",
     baseURL: config.frontendUrl,
@@ -64,7 +67,9 @@ export function createAuth(config, db, client) {
       // Invite-only unless SELF_SIGNUP is on. New accounts always get the
       // "analyst" role (the admin plugin does not accept a role from sign-up).
       disableSignUp: !config.selfSignup,
-      autoSignIn: true,
+      // With emailed sign-in codes a new account is not signed in by sign-up:
+      // the person signs in and proves the email address with the code.
+      autoSignIn: !config.emailCode,
       minPasswordLength: MIN_PASSWORD,
       maxPasswordLength: MAX_PASSWORD,
       revokeSessionsOnPasswordReset: true,
@@ -78,6 +83,24 @@ export function createAuth(config, db, client) {
         allowDifferentEmails: false,
       },
     },
+    // Emailed sign-in codes: every account has the second step switched on
+    // from the start (existing accounts are switched on at service start).
+    ...(config.emailCode
+      ? {
+        databaseHooks: { user: { create: { before: async (user) => ({ data: { ...user, twoFactorEnabled: true } }) } } },
+        // A correct emailed second-step code proves the person owns the inbox:
+        // mark the address verified. Otherwise their first passwordless sign-in
+        // would treat the account as unproven and wipe its password and sessions.
+        hooks: {
+          after: createAuthMiddleware(async (ctx) => {
+            const user = ctx.context.newSession?.user;
+            if (ctx.path === "/two-factor/verify-otp" && user && !user.emailVerified) {
+              await ctx.context.internalAdapter.updateUser(user.id, { emailVerified: true });
+            }
+          }),
+        },
+      }
+      : {}),
     user: {
       // Email is the stable identity the backend keys data by.
       changeEmail: { enabled: false },
@@ -104,6 +127,10 @@ export function createAuth(config, db, client) {
         // limited to a handful of attempts by the two-factor plugin itself).
         "/two-factor/verify-totp": { window: 60, max: 5 },
         "/two-factor/verify-backup-code": { window: 60, max: 5 },
+        "/two-factor/verify-otp": { window: 60, max: 10 },
+        "/two-factor/send-otp": { window: 60, max: 10 },
+        "/email-otp/send-verification-otp": { window: 60, max: 10 },
+        "/sign-in/email-otp": { window: 60, max: 10 },
         "/two-factor/enable": { window: 60, max: 5 },
         "/two-factor/disable": { window: 60, max: 5 },
         "/passkey/verify-authentication": { window: 60, max: 10 },
@@ -131,15 +158,43 @@ export function createAuth(config, db, client) {
         issuer: "Intent Bot",
         backupCodeOptions: { amount: 10, length: 10, storeBackupCodes: "encrypted" },
         twoFactorCookieMaxAge: 600,
+        ...(config.emailCode
+          ? {
+            otpOptions: {
+              period: config.emailCodeMinutes,
+              digits: 6,
+              storeOTP: "hashed",
+              allowedAttempts: 5,
+              sendOTP: ({ user, otp }) => sendMail({ to: user.email, code: otp, minutes: config.emailCodeMinutes }),
+            },
+          }
+          : {}),
       }),
+      // Passwordless sign-in like other AI assistants: enter your email, get a
+      // 6-digit code by email, type it, done. New addresses get an account only
+      // when SELF_SIGNUP is on. Signing in this way also revokes any password set
+      // by someone who registered the address without proving they own it.
+      ...(config.emailCode
+        ? [emailOTP({
+          otpLength: 6,
+          expiresIn: config.emailCodeMinutes * 60,
+          allowedAttempts: 5,
+          storeOTP: "hashed",
+          disableSignUp: !config.selfSignup,
+          sendVerificationOTP: ({ email, otp }) => sendMail({ to: email, code: otp, minutes: config.emailCodeMinutes }),
+        })]
+        : []),
       // Passkeys (WebAuthn): fingerprint, face or device PIN instead of a password.
       // Bound to the frontend's host name, so they only work on this site.
-      passkey({
-        rpName: "Intent Bot",
-        rpID: new URL(config.frontendUrl).hostname,
-        origin: config.frontendUrl,
-        authenticatorSelection: { residentKey: "preferred", userVerification: "required" },
-      }),
+      // Only with PASSKEYS=true.
+      ...(config.passkeys
+        ? [passkey({
+          rpName: "Intent Bot",
+          rpID: new URL(config.frontendUrl).hostname,
+          origin: config.frontendUrl,
+          authenticatorSelection: { residentKey: "preferred", userVerification: "required" },
+        })]
+        : []),
     ],
   });
 }

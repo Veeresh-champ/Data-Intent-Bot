@@ -439,3 +439,19 @@
   .auth-x__orb { animation: none; }
   .auth-x__segment-thumb { transition: none; }
 }
+
+/* ---------- Clean look (overrides the earlier gradients) ---------- */
+.auth-pro__card.auth-x__card {
+  border: 1px solid var(--qc-line-strong);
+  background: var(--qc-panel-solid, var(--qc-panel));
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--qc-ink) 6%, transparent),
+    0 16px 40px -20px color-mix(in srgb, var(--qc-ink) 22%, transparent);
+}
+.auth-x .auth-pro__submit { background: var(--qc-accent); box-shadow: none; }
+.auth-x .auth-pro__submit:hover:not(:disabled) { filter: none; background: var(--qc-accent-hover, var(--qc-accent)); }
+.auth-x__grid { opacity: 0.7; }
+.auth-x__muted { margin: -4px 0 0; color: var(--qc-ink-3); font-size: 12.5px; text-align: center; }
+.auth-x__center { align-self: center; margin-top: 2px; }
+.auth-pro__card > .auth-x__center { display: block; margin: 14px auto 0; }
+.auth-x__alts { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px 16px; }
+.auth-pro__hint-link:disabled { color: var(--qc-ink-3); cursor: default; text-decoration: none; }

@@ -105,11 +105,11 @@ export function DatasetUpload({
   /** Project the dataset goes into ("" = unassigned). */
   project?: string;
   projects?: { id: string; name: string }[];
-  /** Who sees the new dataset. Defaults: the admin catalog shares, everyone else keeps it private. */
+  /** Who sees the new dataset. Always private unless the uploader chooses to share: every person starts with an empty workspace. */
   defaultVisibility?: "private" | "everyone";
 }) {
   const [project, setProject] = useState(initialProject);
-  const [visibility, setVisibility] = useState<"private" | "everyone">(defaultVisibility ?? (projects.length ? "everyone" : "private"));
+  const [visibility, setVisibility] = useState<"private" | "everyone">(defaultVisibility ?? "private");
   const [tags, setTags] = useState("");
   const [file, setFile] = useState<File | null>(initialFile ?? null);
   const [preview, setPreview] = useState<Preview | null>(null);

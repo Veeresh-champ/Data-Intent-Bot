@@ -8,11 +8,11 @@ Node 22, MongoDB 7 (local standalone).
 | Suite | Command | Result |
 |---|---|---|
 | Backend (FastAPI) | `.venv/Scripts/python -m pytest -p no:cacheprovider` | **415 passed**, 0 failed |
-| Auth service (Better Auth) | `cd auth-service && npm test` | **28 passed**, 0 failed |
+| Auth service (Better Auth) | `cd auth-service && npm test` | **40 passed**, 0 failed (incl. emailed codes, passwordless, set/change password, devices) |
 | Frontend types | `cd openui_test && npm run typecheck` | **0 errors** |
 | Frontend lint | `npm run lint` | **0 errors**, 10 warnings (pre-existing unused types) |
 | Frontend production build | `next build` (inside the e2e run) | **succeeded** |
-| Live end-to-end | `python -m scripts.e2e_better_auth --admin-email <test email>` | **60 / 60 checks passed** (includes open sign-up, MFA, passkeys) |
+| Live end-to-end | `python -m scripts.e2e_better_auth --admin-email <test email>` | **80 / 80 checks passed** (emailed-code sign-in, passwordless, Excel datacard upload, no overlap between any two people incl. the admin, every feature open to everyone) |
 | Live end-to-end + real chat | same with `--with-llm --skip-build` (earlier run, before MFA was added) | **47 / 47 checks passed** |
 | Dependency audit | `cd auth-service && npm audit` | 0 vulnerabilities |
 

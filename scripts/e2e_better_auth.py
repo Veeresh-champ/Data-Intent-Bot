@@ -98,6 +98,26 @@ def token_of(url):
     return urlparse(url).fragment
 
 
+def emailed_code(email):
+    """The last sign-in code 'sent' to email. Without SMTP the auth service prints it."""
+
+    import re
+
+    log = (ROOT / "logs" / "e2e_auth.log").read_text(encoding="utf-8", errors="replace")
+    found = re.findall(rf"sign-in code for {re.escape(email)}: (\d{{6}})", log)
+    return found[-1] if found else ""
+
+
+def finish_with_code(http, email):
+    """Second step after a password or invite: request the emailed code and enter it."""
+
+    sent = http.post("/api/auth/two-factor/send-otp", json={})
+    if sent.status_code != 200:
+        return sent
+    time.sleep(0.5)
+    return http.post("/api/auth/two-factor/verify-otp", json={"code": emailed_code(email)})
+
+
 def run_flow(admin_email, with_llm):
     browser = client()
 
@@ -111,6 +131,9 @@ def run_flow(admin_email, with_llm):
     providers = browser.get("/api/auth/onboarding/providers")
     check("sign-in page is told sign-up is open (SELF_SIGNUP)", providers.json().get("self_signup") is True, providers.text)
     check("SSO providers endpoint answers", providers.status_code == 200, providers.text)
+    check("sign-in codes are emailed (EMAIL_CODE_SIGNIN)", providers.json().get("email_code") is True, providers.text)
+    check("no company login or passkeys unless configured",
+          providers.json().get("providers") == [] and providers.json().get("passkeys") is False, providers.text)
 
     print("\nFirst administrator (invite link from the server shell)")
     env = {**os.environ, **auth_env()}
@@ -122,8 +145,12 @@ def run_flow(admin_email, with_llm):
     check("invite link is valid and carries the admin role", inspect.status_code == 200 and inspect.json().get("role") == "admin", inspect.text)
     accept = browser.post("/api/auth/onboarding/accept",
                           json={"token": token_of(link), "email": admin_email, "password": PASSWORD_ADMIN})
-    check("person sets their own email and password, and is signed in", accept.status_code == 200, accept.text[:300])
-    check("session cookie is httpOnly", any("httponly" in c.lower() for c in accept.headers.get_list("set-cookie")))
+    check("person sets their own email and password", accept.status_code == 200 and accept.json().get("twoFactorRedirect") is True,
+          accept.text[:300])
+    check("no session until the emailed code is entered", browser.get("/api/session").status_code == 401)
+    verified = finish_with_code(browser, admin_email)
+    check("the emailed code signs them in", verified.status_code == 200, verified.text[:200])
+    check("session cookie is httpOnly", any("httponly" in c.lower() for c in verified.headers.get_list("set-cookie")))
     reuse = browser.post("/api/auth/onboarding/accept",
                          json={"token": token_of(link), "email": "other@example.test", "password": PASSWORD_ADMIN})
     check("the same invite link cannot be used twice", reuse.status_code == 404)
@@ -150,6 +177,20 @@ def run_flow(admin_email, with_llm):
     check("dataset appears in the library", name in listed, listed)
     rows = browser.get(f"/api/explorer/{name}/rows").json() if name else {}
     check("rows are readable", rows.get("total") == 4 or len(rows.get("rows", [])) == 4, str(rows)[:200])
+    import pandas as pd
+
+    sheet = io.BytesIO()
+    pd.DataFrame({"company": ["Acme", "Globex", "Initech"], "industry": ["Retail", "Energy", "Software"],
+                  "employees": [120, 5400, 860]}).to_excel(sheet, index=False)
+    excel = browser.post("/api/catalog/upload", files={"file": (
+        "CRM Datacard.xlsx", io.BytesIO(sheet.getvalue()), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")})
+    check("Excel datacard upload accepted", excel.status_code == 201, excel.text[:300])
+    if excel.status_code == 201:
+        excel_rows = browser.get(f"/api/explorer/{excel.json()['name']}/rows").json()
+        check("datacard rows are filled in with their columns",
+              len(excel_rows.get("rows", [])) == 3
+              and {"company", "industry", "employees"} <= {c["name"] for c in excel_rows.get("columns", [])},
+              str(excel_rows)[:300])
     bad = browser.post("/api/catalog/upload", files={"file": ("evil.exe", io.BytesIO(b"MZ"), "application/octet-stream")})
     check("disallowed file type is refused", bad.status_code in (400, 415, 422), bad.status_code)
 
@@ -159,14 +200,30 @@ def run_flow(admin_email, with_llm):
     tom = client()
     accepted = tom.post("/api/auth/onboarding/accept",
                         json={"token": token_of(invite.json()["url"]), "email": TOM_EMAIL, "password": PASSWORD_TOM})
-    check("Tom accepts and is signed in", accepted.status_code == 200, accepted.text[:200])
+    tom_code = finish_with_code(tom, TOM_EMAIL) if accepted.status_code == 200 else accepted
+    check("Tom accepts and is signed in with the emailed code", tom_code.status_code == 200, tom_code.text[:200])
     check("Tom is an analyst", tom.get("/api/session").json()["user"]["role"] == "analyst")
     tom_sets = [d.get("name") for d in tom.get("/api/explorer/datasets").json().get("datasets", [])]
     check("Tom cannot see the admin's private upload", name not in tom_sets, tom_sets)
     check("Tom cannot read its rows by name", tom.get(f"/api/explorer/{name}/rows").status_code in (403, 404))
+    tom_suggestions = tom.get("/api/saved-questions/suggestions").json().get("groups", [])
+    check("Tom's start screen is empty: no suggestions from the admin's datacards", tom_suggestions == [], tom_suggestions)
+    own_suggestions = browser.get("/api/saved-questions/suggestions").json().get("groups", [])
+    check("the uploader's start screen fills in from their own datacards", {g["dataset"] for g in own_suggestions} >= {name}, own_suggestions)
     check("Tom cannot open the admin console", tom.get("/api/admin/overview").status_code == 403)
     check("Tom cannot create invites", tom.post("/api/admin/invites", json={"name": "X", "role": "admin"}).status_code == 403)
-    check("Tom cannot see the agent map", tom.get("/api/admin/agents").status_code == 403)
+    tom_map = tom.get("/api/admin/agents")
+    check("Tom can use the agent map too (every feature is open)", tom_map.status_code == 200, tom_map.text[:200])
+    check("...but it never lists the admin's datacards", name not in {d["name"] for d in tom_map.json().get("data", [])})
+    check("Tom can open the data catalog, scoped to his own data",
+          name not in {d["name"] for d in tom.get("/api/projects").json().get("unassigned", [])})
+    tom_up = tom.post("/api/catalog/upload", files={"file": ("tom_pipeline.csv", io.BytesIO(b"deal,amount\nA,10\nB,20\n"), "text/csv")})
+    check("Tom uploads his own datacard", tom_up.status_code == 201, tom_up.text[:200])
+    tom_name = tom_up.json().get("name", "") if tom_up.status_code == 201 else ""
+    admin_sees = {d.get("name") for d in browser.get("/api/explorer/datasets").json().get("datasets", [])}
+    check("the admin (boss) does not see Tom's private datacard either", tom_name and tom_name not in admin_sees)
+    check("nor in the admin's start-screen suggestions",
+          tom_name not in {g["dataset"] for g in browser.get("/api/saved-questions/suggestions").json().get("groups", [])})
     thread = browser.post("/api/threads/create", json={"messages": []}).json()["id"]
     check("Tom cannot open the admin's conversation", tom.get(f"/api/threads/get/{thread}").status_code == 404)
 
@@ -185,7 +242,8 @@ def run_flow(admin_email, with_llm):
     check("Tom's old session no longer works", tom.get("/api/session").status_code == 401)
     fresh = client()
     login = fresh.post("/api/auth/sign-in/email", json={"email": TOM_EMAIL, "password": PASSWORD_TOM + "-new"})
-    check("Tom signs in with the new password", login.status_code == 200, login.text[:200])
+    login_done = finish_with_code(fresh, TOM_EMAIL) if login.status_code == 200 else login
+    check("Tom signs in with the new password + emailed code", login_done.status_code == 200, login_done.text[:200])
     wrong = client().post("/api/auth/sign-in/email", json={"email": TOM_EMAIL, "password": "wrong-password-1"})
     check("wrong password is refused", wrong.status_code == 401, wrong.status_code)
     out_resp = fresh.post("/api/auth/sign-out", json={})
@@ -193,10 +251,27 @@ def run_flow(admin_email, with_llm):
     time.sleep(11)
     check("signed-out session is rejected by the backend", fresh.get("/api/session").status_code == 401)
 
+    print("\nPasswordless: email -> code -> in (like other AI assistants)")
+    quick = client()
+    asked = quick.post("/api/auth/email-otp/send-verification-otp", json={"email": admin_email, "type": "sign-in"})
+    check("asking for a sign-in code works", asked.status_code == 200, asked.text[:200])
+    time.sleep(0.5)
+    wrong_code = quick.post("/api/auth/sign-in/email-otp", json={"email": admin_email, "otp": "000000"})
+    check("a wrong code is refused", wrong_code.status_code != 200)
+    entered = quick.post("/api/auth/sign-in/email-otp", json={"email": admin_email, "otp": emailed_code(admin_email)})
+    check("the right code signs in, no password", entered.status_code == 200 and quick.get("/api/session").status_code == 200,
+          entered.text[:200])
+    check("other code types are refused",
+          client().post("/api/auth/email-otp/send-verification-otp", json={"email": admin_email, "type": "forget-password"}).status_code == 400)
+
     print("\nAnyone signs up and gets a fresh, private workspace")
     newbie = client()
     signup = newbie.post("/api/auth/sign-up/email", json={"name": "Nia", "email": NEW_EMAIL, "password": PASSWORD_NEW})
     check("a new person creates an account with their email", signup.status_code == 200, signup.text[:200])
+    check("sign-up alone gives no session (email not proven yet)", newbie.get("/api/session").status_code == 401)
+    first_in = newbie.post("/api/auth/sign-in/email", json={"email": NEW_EMAIL, "password": PASSWORD_NEW})
+    joined = finish_with_code(newbie, NEW_EMAIL) if first_in.status_code == 200 else first_in
+    check("they sign in with the code sent to their email", joined.status_code == 200, joined.text[:200])
     me_new = newbie.get("/api/session").json().get("user", {})
     check("new accounts are standard users", me_new.get("role") == "analyst", me_new)
     check("their workspace starts empty (no one else's data)",
@@ -208,7 +283,7 @@ def run_flow(admin_email, with_llm):
                                                           "role": "admin"}).status_code in (200, 400)
           and newbie.get("/api/session").json()["user"]["role"] == "analyst")
 
-    print("\nTwo-step verification (authenticator app) and passkeys")
+    print("\nAuthenticator app as an alternative to emailed codes")
     enable = newbie.post("/api/auth/two-factor/enable", json={"password": PASSWORD_NEW})
     check("turning on MFA returns a QR link and 10 backup codes",
           enable.status_code == 200 and enable.json().get("totpURI", "").startswith("otpauth://") and len(enable.json().get("backupCodes", [])) == 10,
@@ -218,7 +293,9 @@ def run_flow(admin_email, with_llm):
     check("first code from the app confirms it", confirm is not None and confirm.status_code == 200)
     step1 = client()
     first = step1.post("/api/auth/sign-in/email", json={"email": NEW_EMAIL, "password": PASSWORD_NEW})
-    check("password alone now asks for the second step", first.status_code == 200 and first.json().get("twoFactorRedirect") is True, first.text[:200])
+    check("password alone asks for the second step, offering email or app",
+          first.status_code == 200 and first.json().get("twoFactorRedirect") is True
+          and {"otp", "totp"} <= set(first.json().get("twoFactorMethods", [])), first.text[:200])
     check("no session before the code", step1.get("/api/session").status_code == 401)
     check("a wrong code is refused", step1.post("/api/auth/two-factor/verify-totp", json={"code": "000000" if totp(uri) != "000000" else "111111"}).status_code == 401)
     second = step1.post("/api/auth/two-factor/verify-totp", json={"code": totp(uri)})
@@ -229,10 +306,11 @@ def run_flow(admin_email, with_llm):
     reset = browser.post(f"/api/admin/users/{NEW_EMAIL}/reset-mfa")
     check("admin can reset MFA (lost phone)", reset.status_code == 200, reset.text[:200])
     plain = client().post("/api/auth/sign-in/email", json={"email": NEW_EMAIL, "password": PASSWORD_NEW})
-    check("after the reset the password signs in again", plain.status_code == 200 and not plain.json().get("twoFactorRedirect"))
-    options = client().get("/api/auth/passkey/generate-authenticate-options")
-    check("passkey sign-in options are served for this site",
-          options.status_code == 200 and options.json().get("rpId") == "localhost", options.text[:200])
+    check("after the reset only the emailed code remains",
+          plain.status_code == 200 and plain.json().get("twoFactorMethods") == ["otp"], plain.text[:200])
+    check("people cannot switch the emailed code off",
+          newbie.post("/api/auth/two-factor/disable", json={"password": PASSWORD_NEW}).status_code == 404)
+    check("passkeys are off unless PASSKEYS=true", client().get("/api/auth/passkey/generate-authenticate-options").status_code == 404)
 
     if with_llm:
         print("\nChat about the new dataset (one real model call)")
@@ -275,6 +353,7 @@ def auth_env():
         "AUTH_INTERNAL_SECRET": INTERNAL,
         "COOKIE_SECURE": "false",
         "SELF_SIGNUP": "true",
+        "EMAIL_CODE_SIGNIN": "true",
     }
 
 

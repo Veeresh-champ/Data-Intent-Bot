@@ -53,7 +53,8 @@ export type ProjectList = {
 
 const KEY = "qc-project";
 const EVENT = "qc-project-change";
-const LIST_EVENT = "qc-projects-changed";
+/** Fired after datasets or projects change (upload, edit, delete). */
+export const LIST_EVENT = "qc-projects-changed";
 
 function stored(): string {
   try {

@@ -33,7 +33,6 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from backend import account, opportunities
-from backend.admin import require_admin
 from backend.auth import require_user
 from backend.db import business_collection_names, db, project_scope
 from backend.guardrails import GuardrailViolation, check_question
@@ -435,9 +434,14 @@ def _singular(word):
     return word[:-1] if word.endswith("s") else word
 
 
-def query_summary(days=30, limit=100):
+def query_summary(days=30, limit=100, username=None):
+    """Agent traffic. ``username`` limits it to one person's own calls."""
+
     since = datetime.now(timezone.utc) - timedelta(days=days)
-    entries = list(LOG.find({"ts": {"$gte": since}}, {"_id": 0}).sort("ts", -1).limit(5000))
+    query = {"ts": {"$gte": since}}
+    if username is not None:
+        query["user"] = username
+    entries = list(LOG.find(query, {"_id": 0}).sort("ts", -1).limit(5000))
     total = len(entries)
     by_tool, by_status, by_agent, by_intent, topics = Counter(), Counter(), Counter(), Counter(), Counter()
     by_channel = Counter()
@@ -468,7 +472,8 @@ def query_summary(days=30, limit=100):
     # A2U: questions people typed in the chat. Daily usage counts every
     # question, including agent asks, so those are taken off.
     first_day = since.date().isoformat()
-    typed = sum(d.get("messages", 0) for d in account.usage.find({"day": {"$gte": first_day}}, {"messages": 1}))
+    usage_query = {"day": {"$gte": first_day}, **({"username": username} if username is not None else {})}
+    typed = sum(d.get("messages", 0) for d in account.usage.find(usage_query, {"messages": 1}))
     agent_asks = sum(1 for e in entries if e.get("tool") in {"ask_data", "a2a:ask"} and e.get("status") != "blocked")
     channels = {name: by_channel.get(name, 0) for name in ("mcp", "a2a", "api")}
     channels["a2u"] = max(0, typed - agent_asks)
@@ -491,5 +496,8 @@ def query_summary(days=30, limit=100):
 
 
 @admin_router.get("/agent-queries")
-def agent_queries(days: int = 30, limit: int = 100, admin=Depends(require_admin)):
-    return query_summary(max(1, min(days, 90)), max(1, min(limit, 500)))
+def agent_queries(days: int = 30, limit: int = 100, user=Depends(require_user)):
+    """Everyone sees their own agent calls; administrators see all of them."""
+
+    own = None if user.get("role") == "admin" else user["username"]
+    return query_summary(max(1, min(days, 90)), max(1, min(limit, 500)), username=own)

@@ -4,6 +4,12 @@ Status: **implemented** (`auth-service/`, `backend/better_auth.py`, frontend sig
 Verified by `auth-service/test/*.test.js` (17 tests), `tests/test_better_auth_mode.py` and the live
 end-to-end run `scripts/e2e_better_auth.py` (see TESTING_REPORT.md).
 
+
+> **Sign-in today:** email -> 6-digit emailed code (`EMAIL_CODE_SIGNIN=true`, Better Auth `emailOTP`
+> plugin); a password is optional and then followed by the emailed code (`twoFactor` OTP). A correct
+> emailed code marks the address verified. Settings -> Security: set/change password, authenticator
+> app, signed-in devices (sign out one or all others). Setup: `docs/SIGN_IN_SETUP_AND_USAGE.md`.
+
 ## Why a separate service
 
 Better Auth is a TypeScript library; the backend is Python (FastAPI). Running Better Auth inside the

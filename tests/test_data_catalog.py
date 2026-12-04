@@ -39,9 +39,10 @@ def _file(name="Regional Sales.csv", content=CSV, kind="text/csv"):
 
 def test_analysts_can_open_the_workspace_pages(logged_in, app_client):
     assert logged_in.get("/api/catalog").status_code == 200
-    # Agent map and integrations are for managers and admins (hardening).
-    assert logged_in.get("/api/admin/agents").status_code == 403
-    assert logged_in.get("/api/admin/integrations").status_code == 403
+    # Every feature is open to everyone; each person sees only data they may read.
+    assert logged_in.get("/api/admin/agents").status_code == 200
+    assert logged_in.get("/api/admin/integrations").status_code == 200
+    assert logged_in.get("/api/projects").status_code == 200
     # Anyone may preview their own file; built-in datasets stay protected.
     assert logged_in.post("/api/catalog/preview", files=_file()).status_code == 200
     assert logged_in.patch("/api/catalog/span_companies", json={"label": "x"}).status_code == 404

@@ -57,17 +57,17 @@ const TOOLS = [
 ];
 
 /** Workspace pages and who sees them. The backend enforces the same rules:
- *   admin   - changes users, projects and agent settings
- *   manager - read-only admin views (managers and administrators)
- *   all     - every signed-in user */
+ *   manager - Admin console: people and roles (managers read-only, admins change)
+ *   all     - every tool, for every signed-in user; each person sees only
+ *             their own data (and data shared with them) */
 type Access = "admin" | "manager" | "all";
 const ADMIN_TOOLS: { path: string; label: string; icon: React.ReactNode; access: Access }[] = [
   { path: TOOL_ROUTES.admin, label: "Admin console", icon: <ShieldCheck size={16} />, access: "manager" },
-  { path: TOOL_ROUTES.catalog, label: "Data catalog", icon: <Database size={16} />, access: "admin" },
+  { path: TOOL_ROUTES.catalog, label: "Data catalog", icon: <Database size={16} />, access: "all" },
   { path: TOOL_ROUTES.prompts, label: "Prompt library", icon: <BookOpen size={16} />, access: "all" },
-  { path: TOOL_ROUTES.connections, label: "Agent connections", icon: <Workflow size={16} />, access: "admin" },
-  { path: TOOL_ROUTES.agents, label: "Agent map", icon: <Network size={16} />, access: "manager" },
-  { path: TOOL_ROUTES.integrations, label: "Integrations", icon: <Plug size={16} />, access: "manager" },
+  { path: TOOL_ROUTES.connections, label: "Agent connections", icon: <Workflow size={16} />, access: "all" },
+  { path: TOOL_ROUTES.agents, label: "Agent map", icon: <Network size={16} />, access: "all" },
+  { path: TOOL_ROUTES.integrations, label: "Integrations", icon: <Plug size={16} />, access: "all" },
 ];
 
 function canSee(access: Access, role: string) {

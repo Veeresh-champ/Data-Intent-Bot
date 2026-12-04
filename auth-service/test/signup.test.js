@@ -53,6 +53,8 @@ const cookieFrom = (r) => r.headers.getSetCookie().map((c) => c.split(";")[0]).j
 test("the sign-in page is told that sign-up is open", async () => {
   const body = await (await call("/api/auth/onboarding/providers")).json();
   assert.equal(body.self_signup, true);
+  assert.equal(body.passkeys, false);
+  assert.deepEqual(body.providers, []);
 });
 
 test("anyone can create an account and is signed in as a standard user", async () => {
@@ -93,5 +95,10 @@ test("sign-up cannot choose a role, reuse an email, use a weak password or come 
 
 test("admin endpoints stay blocked even with open sign-up", async () => {
   const response = await call("/api/auth/admin/list-users");
+  assert.equal(response.status, 404);
+});
+
+test("passkeys are off unless PASSKEYS=true", async () => {
+  const response = await call("/api/auth/passkey/generate-authenticate-options");
   assert.equal(response.status, 404);
 });

@@ -24,7 +24,7 @@ import { OpportunitiesPage } from "@/components/tools/opportunities-page";
 import { QueryableAssistantMessage } from "@/components/assistant-message";
 import { renderSidebar, SettingsButton, TOOL_ROUTES } from "@/components/app-sidebar";
 import { artifactRenderers as queryRenderers } from "@/components/query-inspector";
-import { AdminOnly, ChatFileDrop } from "@/components/admin-only";
+import { ChatFileDrop } from "@/components/admin-only";
 import { AdminPage } from "@/components/tools/admin-page";
 import { AgentMapPage } from "@/components/tools/agent-map-page";
 import { IntegrationsPage } from "@/components/tools/integrations-page";
@@ -43,6 +43,7 @@ import { useLocalStorage } from "@/lib/use-browser";
 import { authFetch, fetchCurrentUser, logout, type SessionUser } from "@/lib/api";
 import { artifactStorage } from "@/lib/artifact-storage";
 import { queryableDarkTheme, queryableLightTheme } from "@/lib/theme";
+import { LIST_EVENT } from "@/lib/project";
 import { BRAND_LOGOS, PROMPT_TEMPLATES, STARTERS } from "@/lib/starters";
 
 const MODEL_STORAGE_KEY = "queryable-chat-model";
@@ -134,18 +135,24 @@ export default function CloudChat() {
   }, []);
 
   // Welcome-screen questions built from the columns of the datasets this user
-  // can read (any upload works). With no datasets yet (a fresh deployment) the
-  // generic, dataset-agnostic starters from lib/starters stay in place.
+  // can read. A fresh workspace shows nothing under the chat box; the
+  // suggestions fill in as soon as a datacard is uploaded (the upload fires
+  // LIST_EVENT) and disappear again if every dataset is removed.
   const [templates, setTemplates] = useState<PromptTemplate[]>(PROMPT_TEMPLATES);
   const [starters, setStarters] = useState(STARTERS);
   useEffect(() => {
     if (!user) return;
     let cancelled = false;
-    void (async () => {
+    const refresh = async () => {
       const response = await authFetch("/api/saved-questions/suggestions");
       if (!response.ok || cancelled) return;
       const data = (await response.json()) as { groups: { dataset: string; label: string; questions: string[] }[] };
-      if (!data.groups.length || cancelled) return;
+      if (cancelled) return;
+      if (!data.groups.length) {
+        setStarters(STARTERS);
+        setTemplates(PROMPT_TEMPLATES);
+        return;
+      }
       setStarters(data.groups.slice(0, 4).map((group) => {
         const q = group.questions[1] ?? group.questions[0];
         return { displayText: q, prompt: q, icon: <BarChart3 size={14} /> };
@@ -156,9 +163,13 @@ export default function CloudChat() {
         icon: <Database size={16} />,
         completions: group.questions.map((q) => ({ displayText: q, prompt: q, icon: <></> })),
       })));
-    })();
+    };
+    const onChange = () => void refresh();
+    void refresh();
+    window.addEventListener(LIST_EVENT, onChange);
     return () => {
       cancelled = true;
+      window.removeEventListener(LIST_EVENT, onChange);
     };
   }, [user]);
 
@@ -265,9 +276,7 @@ export default function CloudChat() {
             <GeoExplorerPage />
           </AgentInterface.Route>
           <AgentInterface.Route path={TOOL_ROUTES.catalog}>
-            <AdminOnly role={user ? user.role : null}>
-              <CatalogPage />
-            </AdminOnly>
+            <CatalogPage isAdmin={user?.role === "admin"} />
           </AgentInterface.Route>
           <AgentInterface.Route path={TOOL_ROUTES.prompts}>
             <PromptsPage />
@@ -276,9 +285,7 @@ export default function CloudChat() {
             <AgentMapPage />
           </AgentInterface.Route>
           <AgentInterface.Route path={TOOL_ROUTES.connections}>
-            <AdminOnly role={user ? user.role : null}>
-              <AgentConnectionsPage />
-            </AdminOnly>
+            <AgentConnectionsPage />
           </AgentInterface.Route>
           <AgentInterface.Route path={TOOL_ROUTES.integrations}>
             <IntegrationsPage />

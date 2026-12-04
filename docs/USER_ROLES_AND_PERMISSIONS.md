@@ -3,6 +3,18 @@
 Status: **implemented**. Every rule below is enforced **on the server** (FastAPI dependencies and query
 filters). The sidebar only hides what a role cannot use; hiding is a convenience, not the control.
 
+## The short version (current rule)
+
+* **Every feature is open to every signed-in person**: chat, data explorer, analytics lab, insights,
+  monitors, opportunities, geo, data catalog, prompt library, agent connections, agent map, integrations.
+* **Nobody's work overlaps with anyone else's**, the admin included: conversations, uploads (datacards),
+  start-screen suggestions, agent-call history and results belong to the person who made them. A
+  private datacard is readable only by its uploader; it is shared only when the uploader picks
+  "share with everyone". Many people can use the app at the same moment without mixing answers.
+* **Only managing people stays with the admin** (invite, change roles, disable, reset sign-in), and
+  company-wide projects. Managers can view the Admin console read-only. With open sign-up, giving
+  everyone these would let any new account take over the workspace.
+
 ## Roles
 
 | Role | Intended for | Better Auth role |

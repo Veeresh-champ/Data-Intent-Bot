@@ -78,6 +78,19 @@ services:
       # true: anyone may create an account (own empty workspace); false: invite links only
       - key: SELF_SIGNUP
         value: "false"
+      # Email -> 6-digit code sign-in; the codes are sent through this SMTP account
+      - key: EMAIL_CODE_SIGNIN
+        value: "true"
+      - key: SMTP_HOST
+        sync: false
+      - key: SMTP_PORT
+        value: "587"
+      - key: SMTP_USER
+        sync: false
+      - key: SMTP_PASS
+        sync: false
+      - key: MAIL_FROM
+        sync: false
       # Optional single sign-on
       - key: GOOGLE_CLIENT_ID
         sync: false

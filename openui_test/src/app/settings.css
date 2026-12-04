@@ -426,3 +426,6 @@
 }
 .qc-sec-list li span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .qc-sec-list li small { color: var(--qc-ink-3); }
+.qc-sec-here { color: var(--qc-ink-2); font-weight: 600; }
+.qc-sec-check { display: flex; align-items: center; gap: 8px; color: var(--qc-ink-2); font-size: 13.5px; }
+.qc-sec-check input { width: 15px; height: 15px; }

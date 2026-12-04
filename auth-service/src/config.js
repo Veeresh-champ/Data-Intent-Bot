@@ -32,6 +32,20 @@ function socialConfig() {
   return { google, microsoft };
 }
 
+function smtpConfig() {
+  const host = process.env.SMTP_HOST?.trim();
+  const user = process.env.SMTP_USER?.trim();
+  const pass = process.env.SMTP_PASS?.replace(/\s+/g, "");
+  if (!host || !user || !pass) return null;
+  return {
+    host,
+    port: Number.parseInt(process.env.SMTP_PORT ?? "587", 10) || 587,
+    user,
+    pass,
+    from: process.env.MAIL_FROM?.trim() || `Queryable Chatbot <${user}>`,
+  };
+}
+
 export function loadConfig() {
   const secret = required("BETTER_AUTH_SECRET");
   if (secret.length < 32) {
@@ -48,7 +62,7 @@ export function loadConfig() {
   }
 
   const frontendUrl = required("FRONTEND_URL").replace(/\/+$/, "");
-  return {
+  const config = {
     port: int("PORT", 4000),
     host: process.env.HOST?.trim() || "0.0.0.0",
     secret,
@@ -67,11 +81,22 @@ export function loadConfig() {
     loginMaxFailures: int("LOGIN_MAX_FAILURES_PER_ACCOUNT", 10),
     loginLockoutMinutes: int("LOGIN_LOCKOUT_MINUTES", 15),
     social: socialConfig(),
+    // PASSKEYS=true: "Sign in with a passkey" and Settings -> Passkeys. Off by default.
+    passkeys: ["1", "true", "yes", "on"].includes(String(process.env.PASSKEYS ?? "").trim().toLowerCase()),
+    // EMAIL_CODE_SIGNIN=true: every email + password sign-in also needs a
+    // 6-digit code sent to that email address (needs SMTP_* in production).
+    emailCode: ["1", "true", "yes", "on"].includes(String(process.env.EMAIL_CODE_SIGNIN ?? "").trim().toLowerCase()),
+    emailCodeMinutes: 10,
+    smtp: smtpConfig(),
     // SELF_SIGNUP=true: anyone may create an account (email + password or
     // single sign-on) and starts as a standard user with an empty workspace.
     // false (default): accounts only come from admin invite links.
     selfSignup: ["1", "true", "yes", "on"].includes(String(process.env.SELF_SIGNUP ?? "").trim().toLowerCase()),
   };
+  if (config.emailCode && !config.smtp && process.env.NODE_ENV === "production") {
+    throw new Error("EMAIL_CODE_SIGNIN=true needs SMTP_HOST, SMTP_USER and SMTP_PASS to send the codes.");
+  }
+  return config;
 }
 
 export const ROLES = ["admin", "manager", "analyst"];

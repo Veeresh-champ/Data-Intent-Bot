@@ -23,6 +23,7 @@ const config = {
   resetLinkHours: 24,
   loginMaxFailures: 10,
   loginLockoutMinutes: 15,
+  passkeys: true,
 };
 const PASSWORD = "correct-horse-battery";
 

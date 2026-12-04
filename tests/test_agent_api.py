@@ -81,8 +81,20 @@ def test_datasets_lists_fields(app_client, api_key):
     assert missing.status_code == 404
 
 
-def test_admin_summary_requires_admin(logged_in):
-    assert logged_in.get("/api/admin/agent-queries").status_code == 403
+def test_agent_queries_show_only_your_own_calls(logged_in):
+    from datetime import datetime, timezone
+
+    me = logged_in.get("/api/auth/me").json()["user"]["username"]
+    now = datetime.now(timezone.utc)
+    agent_api.LOG.insert_many([
+        {"ts": now, "user": me, "agent": "mine", "tool": "ask_data", "status": "answered", "latency_ms": 10},
+        {"ts": now, "user": "someone-else@example.test", "agent": "theirs", "tool": "ask_data", "status": "answered",
+         "latency_ms": 10, "input": {"question": "their private question"}},
+    ])
+    body = logged_in.get("/api/admin/agent-queries")
+    assert body.status_code == 200
+    assert body.json()["total"] == agent_api.LOG.count_documents({"user": me})
+    assert "their private question" not in body.text
 
 
 def test_summary_counts(mongo, fake_agent):
@@ -186,8 +198,10 @@ def admin_client(app_client, mongo):
     users.delete_many({"username": "pgadmin"})
 
 
-def test_playground_is_admin_only(logged_in):
-    assert logged_in.get("/api/agent/playground/status").status_code == 403
+def test_playground_is_open_to_everyone(logged_in, app_client):
+    assert logged_in.get("/api/agent/playground/status").status_code == 200
+    logged_in.post("/api/auth/logout")
+    assert app_client.get("/api/agent/playground/status").status_code == 401
 
 
 def test_playground_status_signals(admin_client):

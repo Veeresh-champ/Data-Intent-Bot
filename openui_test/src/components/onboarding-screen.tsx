@@ -106,8 +106,10 @@ export function OnboardingScreen({ kind }: { kind: OnboardingKind }) {
       }
       clearLocalPreferences();
       if (kind === "invite") {
-        // The account is created and signed in: open the app.
-        window.location.assign("/");
+        const result = (await response.json().catch(() => ({}))) as { twoFactorRedirect?: boolean };
+        // With emailed sign-in codes the first sign-in still needs the code:
+        // the sign-in page sends it and asks for it. Otherwise open the app.
+        window.location.assign(result.twoFactorRedirect ? "/login?verify=email" : "/");
         return;
       }
       setDone(true);
@@ -123,17 +125,11 @@ export function OnboardingScreen({ kind }: { kind: OnboardingKind }) {
 
   return (
     <main className="qc-app auth auth-pro auth-x" data-theme={theme}>
-      <div className="auth-x__backdrop" aria-hidden="true">
-        <span className="auth-x__orb auth-x__orb--a" />
-        <span className="auth-x__orb auth-x__orb--b" />
-        <span className="auth-x__grid" />
-      </div>
+      <div className="auth-x__backdrop" aria-hidden="true"><span className="auth-x__grid" /></div>
       <div className="auth-pro__column">
-        <a className="auth-x__brand" href="/login">
-          <span className="auth-x__mark" aria-hidden="true">
-            <img src={theme === "dark" ? "/queryable-logo-dark.svg" : "/queryable-logo-light.svg"} alt="" width={28} height={28} />
-          </span>
-          <span className="auth-x__wordmark">Intent<span>Bot</span></span>
+        <a className="auth-pro__brand" href="/login">
+          <img src={theme === "dark" ? "/queryable-logo-dark.svg" : "/queryable-logo-light.svg"} alt="" width={36} height={36} />
+          <span>Queryable <span className="auth-brand__accent">Chatbot</span></span>
         </a>
 
         <section className="auth-pro__card auth-x__card" aria-labelledby={`${ids}-title`}>

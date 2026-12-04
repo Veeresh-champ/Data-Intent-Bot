@@ -1,17 +1,20 @@
 # Sign-in: how to set it up and how to use it
 
-Intent Bot signs people in the way large companies and SaaS products do:
+Queryable Chatbot signs people in the way AI assistants and SaaS products do. It runs on
+**Better Auth**, a self-hosted service in `auth-service/`.
 
-| Method | What the person does | Why companies use it |
+| Method | What the person does | On by default |
 |---|---|---|
-| **Google / Microsoft (SSO, OAuth 2.0 / OpenID Connect)** | clicks "Continue with Google/Microsoft" and uses their work account | one company login for every app; the company's own MFA and offboarding apply |
-| **Passkey (WebAuthn / FIDO2)** | fingerprint, face or device PIN, no password | cannot be phished or reused; the most secure option |
-| **Email + password + two-step verification (TOTP)** | password, then a 6-digit code from an authenticator app | the standard fallback; a stolen password alone is not enough |
-| **Backup codes** | one-time codes saved when MFA is turned on | for a lost phone |
+| **Email code** | types their email, gets a 6-digit code by email, types it, and is in. No password needed | yes (`EMAIL_CODE_SIGNIN=true`) |
+| **Email + password** | password, then the emailed 6-digit code as the second step | yes |
+| **Authenticator app (TOTP)** | an optional second step instead of the emailed code (Settings → Security) | can be added |
+| **Backup codes** | one-time codes, saved when the authenticator app is added | with the app |
+| **Google / Microsoft (OAuth 2.0 / OpenID Connect)** | "Continue with Google/Microsoft" | only once client ids are set |
+| **Passkey (WebAuthn)** | fingerprint, face or device PIN | only with `PASSKEYS=true` |
 
-Every person gets **their own private workspace**: their uploads, conversations, saved questions and
-results are visible only to them (and to nobody else, at the same time or later). Admins share datasets
-deliberately (project membership or "share with everyone").
+Every person gets **their own private workspace**. Their uploads, conversations, saved questions and
+results are visible only to them, both while others are using the app and later. Admins share
+datasets deliberately, through project membership or "share with everyone".
 
 ---
 
@@ -22,115 +25,124 @@ cd C:\Users\veere\OneDrive\Desktop\queryable_chatbot
 powershell -ExecutionPolicy Bypass -File start-fresh.ps1
 ```
 
-* Uses new empty databases `intentbot_app` and `intentbot_auth`. Your old development database
-  (`queryable_chatbot`) is not touched; `start.ps1` still opens the old setup.
-* First run prints an **admin invite link**. Open it, type **your email** and choose a password
-  (10+ characters). You are the administrator.
-* Anyone else opens http://localhost:3000 and clicks **Create account** (because
-  `SELF_SIGNUP=true` in `auth-service\.env`). They start with an empty workspace as a standard user.
-* Want invite-only instead? Set `SELF_SIGNUP=false` in `auth-service\.env` and run the script again;
-  then people join only through invite links from *Admin console → Users → Invite*.
+* It uses new, empty databases `intentbot_app` and `intentbot_auth`. Your old development database
+  (`queryable_chatbot`) is not touched.
+* The first run creates `auth-service\.env` with new random secrets. Git ignores that file.
+* The first run also prints an **admin invite link**. Open it, enter **your email**, choose a password
+  (10+ characters), then type the 6-digit code. You are now the administrator.
+* Everyone else opens http://localhost:3000, types their email and enters the code. A new address gets
+  a new account, as a standard user with an empty workspace (`SELF_SIGNUP=true`).
+* For invite-only access, set `SELF_SIGNUP=false` in `auth-service\.env` and run the script again.
 
-Sample datasets are no longer inside the project. They are in `Desktop\queryable_datasets`. Users upload
-their own CSV/Excel files in the app and ask questions about them in the chat.
+### Where do the codes go?
 
-## 2. Turn on Google sign-in (optional)
+* **Without email settings** (the default on your computer), each code is printed in the **auth**
+  window: `[dev email] sign-in code for name@example.com: 123456`.
+* **To email the codes for real**, fill these in `auth-service\.env` and run the script again:
 
-1. Go to https://console.cloud.google.com → create (or pick) a project.
-2. *APIs & Services → OAuth consent screen*: User type **Internal** (only your Google Workspace) or
-   **External**; app name "Intent Bot"; add your support email.
-3. *Credentials → Create credentials → OAuth client ID → Web application*.
-   * Authorized JavaScript origin: `http://localhost:3000` (and later your real site, e.g. `https://intentbot.yourcompany.com`)
-   * Authorized redirect URI: `http://localhost:3000/api/auth/callback/google` (and `https://<your site>/api/auth/callback/google`)
-4. Put the two values in `auth-service\.env`:
-   ```
-   GOOGLE_CLIENT_ID=...apps.googleusercontent.com
-   GOOGLE_CLIENT_SECRET=...
-   ```
-5. Run `start-fresh.ps1` again. The **Continue with Google** button appears.
+  ```
+  SMTP_HOST=smtp.gmail.com
+  SMTP_PORT=587
+  SMTP_USER=the.sender@gmail.com
+  SMTP_PASS=<16-character App Password>
+  MAIL_FROM=Queryable Chatbot <the.sender@gmail.com>
+  ```
 
-## 3. Turn on Microsoft sign-in (optional; Microsoft 365 / Entra ID)
+  To get a Gmail App Password:
+  1. Go to Google Account → Security and turn on 2-Step Verification.
+  2. Search for "App passwords" and create one named "Queryable Chatbot".
+  3. Copy the 16 characters into `SMTP_PASS`. The spaces don't matter.
 
-1. Go to https://entra.microsoft.com → *Identity → Applications → App registrations → New registration*.
-2. Name "Intent Bot". Supported account types: **Accounts in this organizational directory only**
-   (recommended, your company only).
-3. Redirect URI (platform **Web**): `http://localhost:3000/api/auth/callback/microsoft`
-   (and `https://<your site>/api/auth/callback/microsoft`).
-4. Copy *Application (client) ID* and *Directory (tenant) ID*.
-5. *Certificates & secrets → New client secret* → copy the **Value**.
-6. In `auth-service\.env`:
-   ```
-   MICROSOFT_CLIENT_ID=<application id>
-   MICROSOFT_CLIENT_SECRET=<secret value>
-   MICROSOFT_TENANT_ID=<directory (tenant) id>
-   ```
-7. Run `start-fresh.ps1` again. The **Continue with Microsoft** button appears.
+  A company mail server (Microsoft 365: `smtp.office365.com`, 587), SendGrid, Amazon SES or Mailgun
+  work the same way. In production (`NODE_ENV=production`) the auth service refuses to start without
+  them, so codes are never just printed.
 
-With a specific tenant id only your company's accounts can sign in. The client secret expires (Microsoft
-shows the date); create a new one before then.
+## 2. How each person uses it
 
-## 4. How each person uses it
+**Sign in (or create an account)**
+1. Open the site and type your email, then press **Continue**.
+2. Check your inbox for "123456 is your Queryable Chatbot sign-in code". It is valid for 10 minutes.
+3. Type the code. You are in.
 
-**Create account / sign in**
-* *Create account* (when open sign-up is on): email, password (10+), optional name.
-* *Sign in*: Google, Microsoft, passkey, or email + password.
+Notes:
+* "Resend" works after 30 seconds.
+* Each code works once and allows 5 tries.
+* **Use a password instead** is the secondary option on the same screen. After the password, the
+  emailed code is still asked for.
 
-**Turn on two-step verification (recommended for everyone, required practice for admins)**
-1. *Settings → Security → Two-step verification → Turn on*.
-2. Confirm the password.
-3. Scan the QR code with Google Authenticator, Microsoft Authenticator, 1Password or Authy
-   (or type the key shown).
+**Optional: an authenticator app instead of the emailed code**
+1. Open *Settings → Security → Add authenticator app*.
+2. Confirm your password.
+3. Scan the QR code with Google Authenticator, Microsoft Authenticator, 1Password or Authy.
 4. Enter the 6-digit code to confirm.
-5. **Save the 10 backup codes** (Copy or Download). Each works once.
+5. **Save the 10 backup codes.** Each one works once.
 
-From then on: email + password → 6-digit code. "Use a backup code" is on the same screen.
-
-**Add a passkey**
-1. *Settings → Security → Passkeys → Add passkey*.
-2. Confirm with fingerprint, face or the device PIN (Windows Hello, Touch ID, Android, iPhone, or a
-   security key).
-3. Next time click **Sign in with a passkey** on the sign-in page; no password needed.
-
-**Lost phone**
-* Sign in with a backup code, then turn MFA off and on again to set up the new phone; or
-* ask an admin: *Admin console → Users → shield icon (Reset two-step verification)*. The person is
-  signed out, signs in with the password and sets MFA up again. Admins should confirm who is asking first.
+**Lost phone / no access to the authenticator**
+* Choose the emailed code on the second step instead.
+* Or ask an admin: *Admin console → Users → shield icon (Reset two-step verification)*. This removes the
+  app and keeps the emailed code. Admins should confirm who is asking first.
 
 **Forgot password**
-* Ask an admin: *Admin console → Users → key icon (password link)*. Share the link privately; it works
-  once, for 24 hours, and signs the person out of every other device.
+* Sign in with the email code; the password is not needed.
+* Or ask an admin: *Admin console → Users → key icon (password link)*. The link works once, for 24 hours,
+  and signs the person out everywhere else.
 
-## 5. For administrators
+## 3. For administrators
 
 | Task | Where |
 |---|---|
 | Invite someone with a role (analyst, manager, admin) | Admin console → Users → Invite |
-| See who has MFA / passkeys | Admin console → Users (MFA badge) |
-| Change role, disable, sign out everywhere | Admin console → Users (row actions) |
-| Password link / reset MFA | Admin console → Users (key / shield icons) |
-| Security events | `qc_auth_events` collection (sign-ins, MFA, lockouts, resets) and *Admin console → Audit* |
+| Change a role, disable someone, sign them out everywhere | Admin console → Users (row actions) |
+| Password link / reset two-step verification | Admin console → Users (key / shield icons) |
+| Security events | Admin console → Audit, and the `qc_auth_events` collection |
 
-Roles: **Admin** manages people and data; **Manager** can view the admin console, read-only;
-**Standard user** uses only their own and shared data.
+What each role can do:
+* **Admin** manages people and data.
+* **Manager** can view the admin console, read-only.
+* **Standard user** uses only their own data and data shared with them.
+
+## 4. Turn on Google sign-in (optional)
+
+1. Go to https://console.cloud.google.com and create (or pick) a project.
+2. Open *APIs & Services → OAuth consent screen*:
+   * user type **Internal** (only your Google Workspace) or **External**;
+   * app name "Queryable Chatbot".
+3. Open *Credentials → Create credentials → OAuth client ID → Web application*:
+   * origin `http://localhost:3000`;
+   * redirect URI `http://localhost:3000/api/auth/callback/google`;
+   * later, add the same two for the real site.
+4. In `auth-service\.env` set `GOOGLE_CLIENT_ID=...` and `GOOGLE_CLIENT_SECRET=...`, then run the script
+   again.
+
+## 5. Turn on Microsoft sign-in (optional; Microsoft 365 / Entra ID)
+
+1. Go to https://entra.microsoft.com and open *App registrations → New registration*:
+   * name "Queryable Chatbot";
+   * supported accounts: **this organizational directory only**.
+2. Add a Web redirect URI: `http://localhost:3000/api/auth/callback/microsoft`.
+3. Copy the *Application (client) ID* and the *Directory (tenant) ID*.
+4. Open *Certificates & secrets → New client secret* and copy the **Value**.
+5. Set `MICROSOFT_CLIENT_ID`, `MICROSOFT_CLIENT_SECRET` and `MICROSOFT_TENANT_ID` in
+   `auth-service\.env`, then run the script again.
 
 ## 6. Production (when you deploy)
 
-Same settings, in the hosting provider's secret settings (never in files you commit):
+Put these settings in the hosting provider's secret settings, never in committed files. `render.yaml`
+already lists them.
 
 | Service | Settings |
 |---|---|
-| Auth service | `MONGODB_URI`, `MONGODB_AUTH_DB`, `MONGODB_APP_DB`, `FRONTEND_URL` (https), `BETTER_AUTH_SECRET`, `AUTH_INTERNAL_SECRET`, `SELF_SIGNUP`, optional `GOOGLE_*`, `MICROSOFT_*` |
-| Backend | `APP_ENV=production`, `AUTH_PROVIDER=better_auth`, `AUTH_SERVICE_URL`, `AUTH_INTERNAL_SECRET`, `MONGODB_URI`, `MONGODB_DB`, `FRONTEND_URL`, `COOKIE_SECURE=true` |
+| Auth service | `MONGODB_URI`<br>`MONGODB_AUTH_DB`<br>`MONGODB_APP_DB`<br>`FRONTEND_URL` (https)<br>`BETTER_AUTH_SECRET`<br>`AUTH_INTERNAL_SECRET`<br>`SELF_SIGNUP`<br>`EMAIL_CODE_SIGNIN=true`<br>`SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`<br>`MAIL_FROM`<br>optional `GOOGLE_*`, `MICROSOFT_*`, `PASSKEYS` |
+| Backend | `APP_ENV=production`<br>`AUTH_PROVIDER=better_auth`<br>`AUTH_SERVICE_URL`<br>`AUTH_INTERNAL_SECRET`<br>`MONGODB_URI`<br>`MONGODB_DB`<br>`FRONTEND_URL`<br>`COOKIE_SECURE=true` |
 | Frontend build | `BACKEND_URL`, `AUTH_URL` |
 
-Register the production redirect URIs (`https://<your site>/api/auth/callback/google|microsoft`).
-Passkeys are bound to the site's domain: passkeys created on `localhost` do not work on the real site
-and vice versa (people add one again after go-live).
+## Security notes
 
-## What is intentionally not included
-
-* **Email delivery** (verification emails, "forgot password" emails): there is no email provider.
-  Admins share invite and password links. Note: with open sign-up, an email address is not proven to
-  belong to the person who typed it; Google/Microsoft sign-in does prove it. For a company deployment,
-  prefer SSO or invite-only.
-* **SAML / Okta and SCIM provisioning**: possible later if a client requires them.
+* Codes are stored hashed and allow 5 attempts each. Each code expires after 10 minutes.
+* Code requests and code checks are rate limited per IP.
+* Accounts lock after repeated wrong passwords.
+* A correct emailed code marks the address as verified. Someone who registered an address they do not
+  own loses that account's password and sessions as soon as the real owner signs in with a code.
+* Code requests are limited to sign-in codes. Email-change and code-based password reset routes are
+  closed.
+* SAML / Okta and SCIM provisioning are not included; they can be added later if a client requires them.

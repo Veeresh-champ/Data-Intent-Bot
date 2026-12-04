@@ -1,6 +1,6 @@
 """Live playground for the Agent connections page.
 
-Lets an admin *run* each channel from the browser and watch every step:
+Lets anyone *run* each channel from the browser and watch every step:
 
     GET  /api/agent/playground/status    -> is each channel ready? (signals for the page)
     POST /api/agent/playground/mcp       -> one real MCP session: initialize, tools/list, tools/call
@@ -22,7 +22,7 @@ from pydantic import BaseModel, Field
 
 from backend import personal_agent
 from backend.a2a import agent_card
-from backend.admin import require_admin
+from backend.admin import require_member
 from backend.config import settings
 from backend.db import ping
 
@@ -74,7 +74,7 @@ def _signal(signals, step, detail, ok=True, started=None):
 
 
 @router.get("/status")
-async def status(request: Request, admin=Depends(require_admin)):
+async def status(request: Request, user=Depends(require_member)):
     channels = {}
     db_ok = ping()
     llm_ok = bool(settings.openrouter_api_key)
@@ -106,7 +106,7 @@ class McpCall(BaseModel):
 
 
 @router.post("/mcp")
-async def run_mcp(payload: McpCall, request: Request, admin=Depends(require_admin)):
+async def run_mcp(payload: McpCall, request: Request, user=Depends(require_member)):
     if payload.tool not in TOOLS:
         raise HTTPException(status_code=400, detail={"code": "bad_request",
                                                      "message": f"Unknown tool. Use one of: {', '.join(sorted(TOOLS))}."})
@@ -158,7 +158,7 @@ class PersonalRun(BaseModel):
 
 
 @router.post("/personal")
-async def run_personal(payload: PersonalRun, request: Request, admin=Depends(require_admin)):
+async def run_personal(payload: PersonalRun, request: Request, user=Depends(require_member)):
     preset = next((p for p in personal_agent.PERSONAS if p["id"] == payload.persona_id), None)
     if payload.person:
         persona = {"id": "custom", "person": payload.person.strip(),

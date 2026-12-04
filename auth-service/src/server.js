@@ -103,6 +103,10 @@ export async function createApp(config = loadConfig()) {
   const onboarding = new Onboarding(db, config);
   await onboarding.ensureIndexes();
   const authContext = await auth.$context;
+  if (config.emailCode) {
+    // Every existing account also gets the emailed code from now on.
+    await db.collection("user").updateMany({ twoFactorEnabled: { $ne: true } }, { $set: { twoFactorEnabled: true } });
+  }
 
   // Same-origin check for the public onboarding POSTs (Better Auth does its
   // own for its endpoints).
@@ -185,7 +189,7 @@ export async function createApp(config = loadConfig()) {
       await requireAdminSession(headers, ["admin", "manager"]);
       const result = await auth.api.listUsers({ headers, query: { limit: 500, sortBy: "createdAt", sortDirection: "desc" } });
       const passkeys = new Map();
-      for (const row of await db.collection("passkey").aggregate([{ $group: { _id: "$userId", n: { $sum: 1 } } }]).toArray()) {
+      for (const row of !config.passkeys ? [] : await db.collection("passkey").aggregate([{ $group: { _id: "$userId", n: { $sum: 1 } } }]).toArray()) {
         passkeys.set(String(row._id), row.n);
       }
       return json(res, 200, {
@@ -227,8 +231,9 @@ export async function createApp(config = loadConfig()) {
         // can set up MFA again in Settings.
         const where = [{ field: "userId", value: target.id }];
         await authContext.adapter.deleteMany({ model: "twoFactor", where });
-        await authContext.adapter.deleteMany({ model: "passkey", where });
-        await authContext.internalAdapter.updateUser(target.id, { twoFactorEnabled: false });
+        if (config.passkeys) await authContext.adapter.deleteMany({ model: "passkey", where });
+        // With emailed codes the second step stays on (by email).
+        await authContext.internalAdapter.updateUser(target.id, { twoFactorEnabled: Boolean(config.emailCode) });
         await authContext.internalAdapter.deleteUserSessions(target.id);
         await onboarding.record("user.mfa_reset", { email: target.email, actor: admin.email, ip });
         return json(res, 200, { ok: true });
@@ -251,7 +256,30 @@ export async function createApp(config = loadConfig()) {
 
     if (path === "/providers" && req.method === "GET") {
       // Public: which "Continue with ..." buttons the sign-in page shows.
-      return json(res, 200, { providers: enabledProviders(config), self_signup: Boolean(config.selfSignup) });
+      return json(res, 200, {
+        providers: enabledProviders(config),
+        self_signup: Boolean(config.selfSignup),
+        passkeys: Boolean(config.passkeys),
+        email_code: Boolean(config.emailCode),
+      });
+    }
+
+    if (path === "/password" && (req.method === "GET" || req.method === "POST")) {
+      // Settings -> Security: does this account have a password? People who
+      // joined with an emailed code have none and may set one here (needed for
+      // the authenticator app). Changing an existing one goes through
+      // Better Auth's /change-password, which asks for the current password.
+      const headers = headersFrom(req);
+      const current = await sessionFor(headers);
+      if (!current) throw new OnboardingError(401, "unauthenticated", "Sign in again.");
+      const account = await authContext.internalAdapter.findCredentialAccount(current.user.id);
+      if (req.method === "GET") return json(res, 200, { has_password: Boolean(account?.password) });
+      const body = parseJson(await readBody(req));
+      const newPassword = validatePassword(body.password);
+      if (account?.password) throw new OnboardingError(409, "password_set", "You already have a password. Use Change password.");
+      await auth.api.setPassword({ body: { newPassword }, headers });
+      await onboarding.record("user.password_set", { email: current.user.email, ip });
+      return json(res, 200, { has_password: true });
     }
 
     if (path === "/invite" && req.method === "POST") {
@@ -325,6 +353,11 @@ export async function createApp(config = loadConfig()) {
   // Endpoints the browser must not call directly. Account administration goes
   // through the backend (/api/admin/*), which forwards to /internal/*.
   const BLOCKED = [/^\/api\/auth\/admin\//, /^\/api\/auth\/delete-user/,
+    // The emailed code is a workspace rule, so people cannot switch it off.
+    ...(config.emailCode ? [/^\/api\/auth\/two-factor\/disable/] : []),
+    // Only the passwordless sign-in part of the email-code plugin is used.
+    /^\/api\/auth\/email-otp\/(check-verification-otp|verify-email|request-password-reset|reset-password|request-email-change|change-email)/,
+    /^\/api\/auth\/forget-password\//,
     /^\/api\/auth\/change-email/, /^\/api\/auth\/request-password-reset/, /^\/api\/auth\/reset-password/,
     ...(config.selfSignup ? [] : [/^\/api\/auth\/sign-up\//])];
 
@@ -333,6 +366,15 @@ export async function createApp(config = loadConfig()) {
       return fail(res, 404, "not_found", "Not found.");
     }
     const body = req.method === "GET" || req.method === "HEAD" ? undefined : await readBody(req);
+    if (url.pathname === "/api/auth/email-otp/send-verification-otp") {
+      let type = null;
+      try {
+        type = parseJson(body).type;
+      } catch {
+        type = null;
+      }
+      if (type !== "sign-in") return fail(res, 400, "bad_request", "Only sign-in codes can be requested.");
+    }
     const signIn = url.pathname === "/api/auth/sign-in/email" && req.method === "POST";
     const signUp = url.pathname === "/api/auth/sign-up/email" && req.method === "POST";
     let email = null;
@@ -381,6 +423,7 @@ export async function createApp(config = loadConfig()) {
       }
     }
     if (response.status === 200 && ["/api/auth/two-factor/verify-totp", "/api/auth/two-factor/verify-backup-code",
+      "/api/auth/two-factor/verify-otp", "/api/auth/sign-in/email-otp",
       "/api/auth/passkey/verify-authentication"].includes(url.pathname)) {
       await onboarding.record(url.pathname.includes("passkey") ? "login.passkey" : "login.mfa_success", { ip: clientIp(req) });
     }

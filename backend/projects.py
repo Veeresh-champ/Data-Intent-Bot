@@ -151,16 +151,17 @@ def allowed_collections(user, project_id=None):
 
 
 def private_datasets_of_others(user):
-    """Uploads marked private by someone else (admins see everything).
+    """Uploads marked private by someone else.
 
-    A private upload is readable by its owner and administrators only. Once
-    an administrator puts it in a project, the project's access rules apply
-    instead. Datasets uploaded before visibility existed have no
-    ``visibility`` field and keep their old "everyone" behaviour.
+    A private upload is readable by its owner only, administrators included:
+    everyone, the boss as much as an analyst, works in their own workspace and
+    never sees another person's datacards in the chat, explorer or start
+    screen. (Administrators still see the list in the Data catalog, to remove
+    an upload if needed.) Once an administrator puts it in a project, the
+    project's access rules apply instead. Datasets uploaded before visibility
+    existed have no ``visibility`` field and keep their old "everyone" behaviour.
     """
 
-    if is_admin(user):
-        return set()
     query = {"visibility": "private", "uploaded_by": {"$ne": (user or {}).get("username")}}
     return {doc["name"] for doc in db["app_datasets"].find(query, {"name": 1})}
 
@@ -269,15 +270,24 @@ def list_projects(user=Depends(require_user)):
     counts = _thread_counts(user["username"])
     admin = is_admin(user)
     docs = list(projects.find({}).sort("name", 1))
-    if not admin:
-        docs = [p for p in docs if p.get("enabled", True) and can_use(user, p)]
-        return {"projects": [_public(p, user, threads=counts.get(p["_id"], 0)) for p in docs]}
-
     uploads = {d["name"]: d for d in db["app_datasets"].find({}, {"_id": 0})}
     meta = {d["_id"]: d for d in catalog_meta.find({})}
-    every = set(business_collection_names(include_disabled=True, scoped=False))
+    # Datasets outside every project that this person may read: their own
+    # uploads and shared ones. Other people's private uploads never appear,
+    # administrators included, so no two workspaces overlap.
+    every = set(business_collection_names(include_disabled=True, scoped=False)) - private_datasets_of_others(user)
     assigned = {name for p in docs for name in p.get("datasets") or []}
     unassigned = [_dataset_info(n, uploads, meta) for n in sorted(every - assigned)]
+    if not admin:
+        docs = [p for p in docs if p.get("enabled", True) and can_use(user, p)]
+        return {
+            "projects": [_public(p, user, threads=counts.get(p["_id"], 0)) for p in docs],
+            "unassigned": unassigned,
+            "tags": sorted({t for d in unassigned for t in d.get("tags") or []}),
+            "categories": CATEGORIES,
+            "users": [],
+        }
+
     all_tags = sorted({t for p in docs for t in p.get("tags") or []} | {t for m in meta.values() for t in m.get("tags") or []})
     return {
         "projects": [_public(p, user, uploads, meta, counts.get(p["_id"], 0)) for p in docs],
@@ -464,8 +474,12 @@ class MetaPatch(BaseModel):
 
 
 @meta_router.patch("/{name}")
-def update_meta(name: str, payload: MetaPatch, admin=Depends(require_admin)):
+def update_meta(name: str, payload: MetaPatch, admin=Depends(require_user)):
+    """Tags and labels: administrators, or the person who uploaded the dataset."""
+
     _check_datasets([name])
+    if not is_admin(admin) and not db["app_datasets"].find_one({"name": name, "uploaded_by": admin["username"]}):
+        raise _bad("forbidden", "Only the person who uploaded this dataset (or an administrator) can change it.", 403)
     changes = payload.model_dump(exclude_none=True)
     if "tags" in changes:
         changes["tags"] = _clean_tags(changes["tags"])
