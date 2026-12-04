@@ -182,9 +182,13 @@ function LabShell({ embedded, children }: { embedded: boolean; children: React.R
   return embedded ? <div id="lab-classic" className="qc-lab-classic">{children}</div> : <div className="qc-lab">{children}</div>;
 }
 
-/** The original SPAN / IBM HR lab, kept as the "Classic" view of the Analytics lab. */
+/**
+ * The original SPAN / IBM HR lab, kept as the "Classic" view of the Analytics
+ * lab. Rendered only when one of its built-in datasets is present.
+ */
 export function ClassicLabPage({ embedded = false }: { embedded?: boolean }) {
   const { datasets, dataset, setDataset } = useDataset();
+  if (!dataset) return null;
   const switcher = <DatasetSwitch datasets={datasets} dataset={dataset} onChange={setDataset} />;
   return dataset === "ibm_hr" ? <HrLab key="ibm_hr" switcher={switcher} embedded={embedded} /> : <SpanLab key="span" switcher={switcher} embedded={embedded} />;
 }
@@ -534,7 +538,7 @@ function HrLab({ switcher, embedded }: { switcher: React.ReactNode; embedded: bo
         }
       >
         <LoadState loading={loading && !data} error={error} onRetry={reload} />
-        {data && data.kpis.length === 0 && <p className="lab-note">The IBM HR collection is empty. Run scripts/import_ibm_hr.py to load it.</p>}
+        {data && data.kpis.length === 0 && <p className="lab-note">This dataset has no records yet.</p>}
         {data && data.kpis.length > 0 && (
           <>
             {data.briefing && <Briefing text={data.briefing} />}

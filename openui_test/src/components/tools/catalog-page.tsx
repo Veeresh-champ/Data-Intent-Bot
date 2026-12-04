@@ -457,7 +457,21 @@ export function CatalogPage() {
             <FolderCard name="Unassigned" tags={[]} detail={`${unassigned.length} dataset(s), readable by everyone`}
                         onOpen={() => { setOpen(UNASSIGNED); setMode(""); }} />
           )}
-          {!visibleFolders.length && !showUnassigned && <p className="qc-muted">No folder matches the search.</p>}
+          {!visibleFolders.length && !showUnassigned && searching && <p className="qc-muted">No folder matches the search.</p>}
+        </section>
+      )}
+
+      {data && open === null && !searching && !projects.length && !unassigned.length && (
+        <section className="qc-tile" aria-label="No datasets yet">
+          <h3 className="qc-tile__title"><FileSpreadsheet size={15} /> No datasets yet</h3>
+          <p className="qc-muted">Upload a CSV or Excel file to get started. Once it is imported you can ask questions about it, build dashboards and group it into projects.</p>
+          {mode === "upload" ? (
+            <DatasetUpload projects={projects} onDone={() => { setMode(""); refresh(); }} onCancel={() => setMode("")} />
+          ) : (
+            <div>
+              <button type="button" className="qc-primary-button" onClick={() => setMode("upload")}><FileSpreadsheet size={15} /> Upload a dataset</button>
+            </div>
+          )}
         </section>
       )}
 

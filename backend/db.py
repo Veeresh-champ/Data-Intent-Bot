@@ -6,7 +6,10 @@ thread storage, so connection settings live in one place.
 ``business_collection_names`` is the single gate every reader goes through
 (schema discovery, the query validator, dashboards). It applies, in order:
 
-1. internal ``app_*`` collections are never exposed;
+1. internal collections are never exposed: every name in
+   ``INTERNAL_COLLECTIONS`` plus, by naming rule, anything starting with
+   ``app_`` or ``system.`` and any upload still in progress (``*__staging``),
+   see ``is_internal_collection``;
 2. the optional ``QUERYABLE_COLLECTIONS`` allowlist (uploaded datasets always pass);
 3. datasets inside a project an admin switched **off** are hidden everywhere;
 4. the request's project scope: a chat started inside a project only sees
@@ -102,13 +105,19 @@ def project_scope(collections):
         reset_scope(token)
 
 
+INTERNAL_PREFIXES = ("app_", "system.")
+STAGING_SUFFIX = "__staging"  # an upload in progress (data_catalog.import_file)
+
+
+def is_internal_collection(name):
+    """True for collections the chatbot must never read (app state, uploads in progress)."""
+
+    name = str(name or "")
+    return name in INTERNAL_COLLECTIONS or name.startswith(INTERNAL_PREFIXES) or name.endswith(STAGING_SUFFIX)
+
+
 def _base_collection_names():
-    names = [
-        name
-        for name in db.list_collection_names()
-        if name not in INTERNAL_COLLECTIONS and not name.startswith("system.")
-        and not name.endswith("__staging")  # an upload in progress (data_catalog.import_file)
-    ]
+    names = [name for name in db.list_collection_names() if not is_internal_collection(name)]
 
     if settings.queryable_collections:
         # Datasets an admin uploaded from the Data catalog are always

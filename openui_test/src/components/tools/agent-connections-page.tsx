@@ -70,7 +70,7 @@ const CHANNELS: {
     shape: "Conversation; answers rendered as tables and charts",
     endpoint: "POST /api/chat",
     use: "Analysts and sales teams exploring the data themselves.",
-    connect: "Open the chat and ask:\n\"Which fintech companies are in India?\"",
+    connect: "Open the chat and ask:\n\"Summarise my uploaded datasets\"",
   },
   {
     id: "mcp",
@@ -96,7 +96,7 @@ const CHANNELS: {
     endpoint: "GET /.well-known/agent-card.json · POST /a2a",
     use: "A person's own agent asking ours for insights on their behalf.",
     connect:
-      'POST /a2a\n{ "jsonrpc": "2.0", "id": 1, "method": "message/send",\n  "params": { "message": { "role": "user", "parts": [\n    { "kind": "text", "text": "Payroll prospects in India" } ] } } }',
+      'POST /a2a\n{ "jsonrpc": "2.0", "id": 1, "method": "message/send",\n  "params": { "message": { "role": "user", "parts": [\n    { "kind": "text", "text": "What stands out in my uploaded datasets?" } ] } } }',
   },
 ];
 
@@ -310,8 +310,7 @@ export function AgentConnectionsPage() {
             </header>
             {recent.length === 0 ? (
               <p className="qc-muted ac-empty">
-                No agent calls yet. Run <code>python -m scripts.a2a_demo</code> or{" "}
-                <code>python -m scripts.agent_persona_test</code>, or connect an MCP client.
+                No agent calls yet. Connect an MCP client or an A2A agent and its calls will appear here.
               </p>
             ) : (
               <div className="qc-table-wrap">

@@ -78,10 +78,15 @@ def test_only_admins_assign_projects(app_client, user, people):
     assert response.status_code == 403
 
 
-def test_admin_uploads_stay_shared_by_default(app_client, user, people):
+def test_admin_uploads_are_private_by_default(app_client, user, people):
+    # Hardening: private by default for every uploader; sharing is an explicit choice.
     login(app_client, BOSS)
     body = app_client.post("/api/catalog/upload", files=_file("Board Pack.csv")).json()
-    assert body["visibility"] == "everyone"
+    assert body["visibility"] == "private"
+    login(app_client, OTHER)
+    assert "board_pack" not in visible(app_client)
+    login(app_client, BOSS)
+    assert app_client.patch("/api/catalog/board_pack", json={"visibility": "everyone"}).status_code == 200
     login(app_client, OTHER)
     assert "board_pack" in visible(app_client)
 

@@ -24,7 +24,8 @@ import statistics
 from collections import defaultdict
 
 from backend.config import settings
-from backend.db import db
+from backend.db import read_db
+from backend.guardrails import is_pii_field, redact_pii
 from backend.insights import _category_insights, _pretty, _time_insights, label_value_rows
 from backend.schema_discovery import get_schema
 
@@ -46,7 +47,7 @@ def _fmt_money(value):
 def _companies():
     projection = {"_id": 0, **{f: 1 for f in SPAN_FIELDS}}
     rows = []
-    for doc in db.span_companies.find({}, projection, max_time_ms=MAX_TIME_MS).limit(5000):
+    for doc in read_db.span_companies.find({}, projection, max_time_ms=MAX_TIME_MS).limit(5000):
         spend, size = doc.get("annual_hr_tech_spend_usd"), doc.get("employee_count")
         if not isinstance(spend, (int, float)) or not isinstance(size, (int, float)) or size <= 0:
             continue
@@ -222,7 +223,7 @@ def _efficiency(rows):
 def _revenue():
     if "sales_cleaned" not in get_schema():
         return None
-    rows = list(db.sales_cleaned.aggregate([
+    rows = list(read_db.sales_cleaned.aggregate([
         {"$group": {"_id": {"year": "$year", "month": "$month"}, "value": {"$sum": "$Revenue"},
                     "orders": {"$sum": 1}}},
         {"$sort": {"_id.year": 1, "_id.month": 1}},
@@ -433,8 +434,8 @@ def _streams():
         return None
     # Join in Python: products is small and an unindexed $lookup is slow.
     category_of = {p["product_id"]: p.get("category") for p in
-                   db.products.find({}, {"_id": 0, "product_id": 1, "category": 1}, max_time_ms=MAX_TIME_MS).limit(5000)}
-    rows = db.sales_cleaned.aggregate([
+                   read_db.products.find({}, {"_id": 0, "product_id": 1, "category": 1}, max_time_ms=MAX_TIME_MS).limit(5000)}
+    rows = read_db.sales_cleaned.aggregate([
         {"$group": {"_id": {"year": "$year", "month": "$month", "product": "$product_id"}, "value": {"$sum": "$Revenue"}}},
     ], maxTimeMS=MAX_TIME_MS)
     cell = defaultdict(float)
@@ -606,7 +607,29 @@ def _group_spec(query):
 
 
 def _agg_rows(collection, pipeline):
-    return list(db[collection].aggregate(pipeline, maxTimeMS=MAX_TIME_MS))
+    """Secondary read for a chart: read-only connection, time limit, PII rule.
+
+    These pipelines are built here (or re-run from an already validated
+    query), so they get the same PII rule as the validator: nothing that
+    filters, groups or projects on a personal-data field runs, and the rows
+    are masked like any other database result.
+    """
+
+    from backend.validator import unsafe_anywhere  # local: validator imports schema discovery
+
+    if unsafe_anywhere(pipeline):
+        return []
+    return redact_pii(list(read_db[collection].aggregate(pipeline, maxTimeMS=MAX_TIME_MS)))
+
+
+def _count(collection, filters):
+    """count_documents with the same read-only connection, time limit and PII rule."""
+
+    from backend.validator import unsafe_anywhere
+
+    if unsafe_anywhere(filters):
+        raise ValueError("filters touch a personal-data field")
+    return read_db[collection].count_documents(filters, maxTimeMS=MAX_TIME_MS)
 
 
 def _projection(labels, values, steps=3):
@@ -645,7 +668,7 @@ def _breakdown_fields(collection, filters, skip=()):
 
     fields = []
     for field, info in get_schema().get(collection, {}).items():
-        if info.get("type") != "str" or field in skip or _NOT_CATEGORY.search(field):
+        if info.get("type") != "str" or field in skip or _NOT_CATEGORY.search(field) or is_pii_field(field):
             continue
         groups = _agg_rows(collection, [{"$match": filters}, {"$group": {"_id": f"${field}", "n": {"$sum": 1}}},
                                         {"$sort": {"n": -1}}, {"$limit": 16}])
@@ -659,13 +682,14 @@ def _breakdown_fields(collection, filters, skip=()):
 
 def _metric_field(collection):
     numeric = [f for f, info in get_schema().get(collection, {}).items()
-               if info.get("type") in {"int", "float"} and not _NOT_CATEGORY.search(f) and f not in {"year", "month"}]
+               if info.get("type") in {"int", "float"} and not _NOT_CATEGORY.search(f) and not is_pii_field(f)
+               and f not in {"year", "month"}]
     preferred = [f for f in numeric if _PREFERRED_METRIC.search(f)]
     return (preferred or numeric or [None])[0]
 
 
 def _count_analysis(collection, filters, matched):
-    total = db[collection].estimated_document_count()
+    total = read_db[collection].estimated_document_count(maxTimeMS=MAX_TIME_MS)
     stats = [{"label": "Matching records", "value": matched, "format": "number", "hint": f"of {total:,} in {collection}"}]
     if filters and total:
         stats.append({"label": "Share of all records", "value": matched / total, "format": "percent",
@@ -705,6 +729,8 @@ def _count_analysis(collection, filters, matched):
 
 
 def _distinct_analysis(collection, filters, field, values):
+    if is_pii_field(field):
+        return None
     groups = _agg_rows(collection, [{"$match": filters}, {"$group": {"_id": f"${field}", "n": {"$sum": 1}}},
                                     {"$sort": {"n": -1}}, {"$limit": 30}])
     bars = [{"label": str(g["_id"]), "value": g["n"]} for g in groups if g["_id"] is not None]
@@ -1021,7 +1047,10 @@ def _single_row_analysis(collection, query, row):
     if count_keys:
         matched = numbers[count_keys[0]]
     else:
-        matched = db[collection].count_documents(filters, maxTimeMS=MAX_TIME_MS)
+        try:
+            matched = _count(collection, filters)
+        except Exception:  # noqa: BLE001 - PII filter or timeout: no context charts
+            return None
     result = _count_analysis(collection, filters, matched)
     context = [stat for stat in result["stats"] if stat["label"] != "Matching records"]
     result["stats"] = (own + context)[:6]
@@ -1059,6 +1088,14 @@ def answer_analysis(query, rows):
     """
 
     if not rows or not isinstance(query, dict):
+        return None
+    from backend.validator import unsafe_anywhere
+
+    # Every chart below re-reads the collection with the query's filters or
+    # pipeline; refuse the whole analysis if they touch a personal-data field.
+    if unsafe_anywhere(query.get("filters") or {}) or unsafe_anywhere(query.get("pipeline") or []):
+        return None
+    if query.get("operation") == "distinct" and is_pii_field(query.get("field")):
         return None
     schema = get_schema()
     collection = query.get("collection") if query.get("collection") in schema else None
@@ -1134,7 +1171,7 @@ def _fallback_analysis(collection, query, rows):
         filters = query.get("filters") if isinstance(query.get("filters"), dict) else {}
         filters = filters or _match_filters(query)
         try:
-            matched = db[collection].count_documents(filters, maxTimeMS=MAX_TIME_MS)
+            matched = _count(collection, filters)
         except Exception:  # noqa: BLE001
             return None
         result = _count_analysis(collection, filters, matched)

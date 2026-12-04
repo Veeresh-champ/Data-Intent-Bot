@@ -1,8 +1,10 @@
-# Whole stack: MongoDB + FastAPI backend + Next.js frontend.
-#   cp .env.example .env   (set OPENROUTER_API_KEY)
+# Whole stack: MongoDB + Better Auth service + FastAPI backend + Next.js frontend.
+#   cp .env.example .env   (set OPENROUTER_API_KEY, AUTH_INTERNAL_SECRET, BETTER_AUTH_SECRET)
 #   docker compose up --build        -> http://localhost:3000
-#   docker compose exec backend python -m scripts.create_user <name> --role admin
-# Only the frontend is published; it proxies /api/* to the backend.
+#   docker compose exec auth node scripts/invite-admin.js --name "Your Name"
+#     (open the printed link, enter your email and choose a password)
+# Only the frontend is published; it proxies /api/auth/* to the auth service
+# and every other /api/* to the backend.
 
 services:
   mongo:
@@ -20,17 +22,37 @@ services:
       timeout: 5s
       retries: 5
 
+  auth:
+    build: ./auth-service
+    restart: unless-stopped
+    environment:
+      MONGODB_URI: mongodb://mongo:27017
+      MONGODB_AUTH_DB: ${MONGODB_AUTH_DB:-intentbot_auth}
+      MONGODB_APP_DB: ${MONGODB_DB:-intentbot_app}
+      FRONTEND_URL: ${FRONTEND_URL:-http://localhost:3000}
+      BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:?set BETTER_AUTH_SECRET in .env}
+      AUTH_INTERNAL_SECRET: ${AUTH_INTERNAL_SECRET:?set AUTH_INTERNAL_SECRET in .env}
+      COOKIE_SECURE: ${COOKIE_SECURE:-false}
+    depends_on:
+      mongo:
+        condition: service_healthy
+
   backend:
     build: .
     restart: unless-stopped
     env_file: .env
     environment:
       MONGODB_URI: mongodb://mongo:27017
+      MONGODB_DB: ${MONGODB_DB:-intentbot_app}
       FRONTEND_URL: ${FRONTEND_URL:-http://localhost:3000}
+      AUTH_PROVIDER: better_auth
+      AUTH_SERVICE_URL: http://auth:4000
     volumes:
       - backend-logs:/app/logs
     depends_on:
       mongo:
+        condition: service_healthy
+      auth:
         condition: service_healthy
 
   frontend:
@@ -38,6 +60,7 @@ services:
       context: ./openui_test
       args:
         BACKEND_URL: http://backend:8000
+        AUTH_URL: http://auth:4000
     restart: unless-stopped
     ports:
       - "3000:3000"

@@ -12,6 +12,19 @@ reach these routes). Every change an admin makes is written to
     POST   /api/admin/users/{username}/sessions/revoke -> sign them out everywhere
     GET    /api/admin/audit                        -> recent admin actions
 
+With AUTH_PROVIDER=better_auth, accounts live in the Better Auth service:
+    GET    /api/admin/invites                      -> invite links and their status
+    POST   /api/admin/invites                      -> new one-time invite link (name, role)
+    DELETE /api/admin/invites/{id}                 -> revoke an open invite
+    POST   /api/admin/users/{username}/reset-link  -> one-time password link to share
+and creating users with a password (POST /users, POST /users/{u}/password) is
+replaced by those links. Role, disable (ban) and sign-out are forwarded to the
+auth service with the admin's own session, so Better Auth checks the
+permission too.
+
+Managers can read the overview, users, invites and audit log; every change
+requires an administrator.
+
 Feedback analytics stay at ``GET /api/feedback/summary`` (also admin only).
 
 Safety rules: an admin cannot demote or disable themselves, and the last
@@ -22,7 +35,7 @@ someone who can manage it.
 import re
 from datetime import datetime, timedelta, timezone
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 from pymongo.errors import DuplicateKeyError
 
@@ -38,6 +51,7 @@ from backend.auth import (
     sessions,
     users,
 )
+from backend import better_auth
 from backend.config import settings
 from backend.db import db, ping
 from backend.feedback import feedback
@@ -48,13 +62,23 @@ audit_log = db["audit_log"]
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
 
-ROLES = ("analyst", "admin")
+# analyst = standard user. manager = read-only access to the admin console
+# (overview, users, audit, feedback, agent map) without changing anything.
+ROLES = ("analyst", "manager", "admin")
+MANAGER_ROLES = frozenset({"manager", "admin"})
 AUDIT_LIMIT = 50
 
 
 def require_admin(user=Depends(require_session_user)):
     if user.get("role") != "admin":
         raise HTTPException(status_code=403, detail={"code": "forbidden", "message": "Administrators only."})
+    return user
+
+
+def require_manager(user=Depends(require_session_user)):
+    """Administrators and managers (read-only admin pages)."""
+    if user.get("role") not in MANAGER_ROLES:
+        raise HTTPException(status_code=403, detail={"code": "forbidden", "message": "Managers and administrators only."})
     return user
 
 
@@ -113,7 +137,7 @@ def _counts_by_user(collection, match=None):
 # --------------------------------------------------
 
 @router.get("/overview")
-def overview(admin=Depends(require_admin)):
+def overview(admin=Depends(require_manager)):
     days = _days()
     today = days[-1]
     week = set(days[-7:])
@@ -183,7 +207,8 @@ def overview(admin=Depends(require_admin)):
             "artifacts": sum(artifact_types.values()),
             "satisfaction": round(up / (up + down), 3) if up + down else None,
             "ratings": up + down,
-            "active_sessions": sessions.count_documents({}),
+            # Better Auth keeps sessions in its own database; not counted here.
+            "active_sessions": None if better_auth.enabled() else sessions.count_documents({}),
         },
         "days": series,
         "plans": [{"id": plan_id, "name": PLANS[plan_id]["name"], "users": n} for plan_id, n in plan_counts.items()],
@@ -197,7 +222,8 @@ def overview(admin=Depends(require_admin)):
             "jev_enabled": settings.jev_enabled,
             "graphiti_enabled": settings.graphiti_enabled,
             "langfuse_enabled": bool(settings.langfuse_public_key and settings.langfuse_secret_key),
-            "signup_enabled": settings.allow_signup,
+            "signup_enabled": settings.allow_signup and not better_auth.enabled(),
+            "auth_provider": better_auth.provider(),
             "plan_limits_enforced": settings.plan_limits_enforced,
             "cookie_secure": settings.cookie_secure,
         },
@@ -230,14 +256,57 @@ def _public_user(doc, usage_14d, last_day, conversations, artifact_counts, key_c
     }
 
 
+def _ba_users(request):
+    """Accounts from the Better Auth service, merged with the local mirror."""
+
+    status, body = better_auth.call("GET", "/internal/users", request)
+    if status != 200:
+        better_auth.raise_for(status, body, "Could not load users.")
+    mirror = {doc["username"]: doc for doc in users.find({}, {"password_hash": 0})}
+    docs = []
+    for account in body.get("users", []):
+        email = account["email"]
+        local = mirror.get(email, {})
+        docs.append({
+            "username": email,
+            "display_name": account.get("name") or email,
+            "role": account.get("role") if account.get("role") in ROLES else "analyst",
+            "plan": local.get("plan"),
+            "disabled": bool(account.get("banned")),
+            "created_at": account.get("created_at"),
+            "last_seen": local.get("last_seen"),
+        })
+    return docs
+
+
+def _ba_target(request, username):
+    for doc in _ba_users(request):
+        if doc["username"] == username:
+            return doc
+    raise _bad("not_found", "User not found.", 404)
+
+
+def _ba_forward(request, action, payload, message):
+    status, body = better_auth.call("POST", f"/internal/users/{action}", request, payload)
+    if status not in (200, 201):
+        better_auth.raise_for(status, body, message)
+    better_auth.forget_user(payload.get("email", ""))
+    return body
+
+
 @router.get("/users")
-def list_users(q: str | None = None, admin=Depends(require_admin)):
-    query = {}
-    if q and q.strip():
-        pattern = re.escape(q.strip()[:60])
-        query = {"$or": [{"username": {"$regex": pattern, "$options": "i"}},
-                         {"display_name": {"$regex": pattern, "$options": "i"}}]}
-    docs = list(users.find(query, {"password_hash": 0}).sort("created_at", -1).limit(500))
+def list_users(request: Request, q: str | None = None, admin=Depends(require_manager)):
+    needle = (q or "").strip()[:60].lower()
+    if better_auth.enabled():
+        docs = [doc for doc in _ba_users(request)
+                if not needle or needle in doc["username"].lower() or needle in doc["display_name"].lower()]
+    else:
+        query = {}
+        if needle:
+            pattern = re.escape(needle)
+            query = {"$or": [{"username": {"$regex": pattern, "$options": "i"}},
+                             {"display_name": {"$regex": pattern, "$options": "i"}}]}
+        docs = list(users.find(query, {"password_hash": 0}).sort("created_at", -1).limit(500))
 
     days = _days()
     usage_14d, last_day = {}, {}
@@ -247,9 +316,12 @@ def list_users(q: str | None = None, admin=Depends(require_admin)):
     ]):
         usage_14d[row["_id"]] = row["n"]
         last_day[row["_id"]] = row["last"]
-    last_seen = {row["_id"]: row["last"] for row in sessions.aggregate(
-        [{"$group": {"_id": "$username", "last": {"$max": "$last_seen"}}}]
-    )}
+    if better_auth.enabled():
+        last_seen = {doc["username"]: doc["last_seen"] for doc in docs if doc.get("last_seen")}
+    else:
+        last_seen = {row["_id"]: row["last"] for row in sessions.aggregate(
+            [{"$group": {"_id": "$username", "last": {"$max": "$last_seen"}}}]
+        )}
 
     conversations = _counts_by_user(threads)
     artifact_counts = _counts_by_user(artifacts)
@@ -263,6 +335,8 @@ def list_users(q: str | None = None, admin=Depends(require_admin)):
         "plans": [{"id": plan["id"], "name": plan["name"]} for plan in PLANS.values()],
         "roles": list(ROLES),
         "me": admin["username"],
+        "can_manage": admin.get("role") == "admin",
+        "auth_provider": better_auth.provider(),
     }
 
 
@@ -276,6 +350,8 @@ class NewUser(BaseModel):
 
 @router.post("/users", status_code=201)
 def add_user(payload: NewUser, admin=Depends(require_admin)):
+    if better_auth.enabled():
+        raise _bad("use_invites", "Create an invite link instead; the person sets their own email and password.", 409)
     username = payload.username.strip().lower()
     if not re.fullmatch(USERNAME_PATTERN, username):
         raise _bad("invalid_username", "Usernames are 3–32 characters: letters, numbers, dots, dashes or underscores.", 422)
@@ -308,8 +384,64 @@ def _target(username):
     return doc
 
 
+def _ba_update_user(request, username, payload, admin):
+    doc = _ba_target(request, username)
+    is_self = username == admin["username"]
+    changes = {}
+
+    def active_admins_except(name):
+        return sum(1 for d in _ba_users(request)
+                   if d["role"] == "admin" and not d["disabled"] and d["username"] != name)
+
+    if payload.display_name is not None and " ".join(payload.display_name.split()) not in ("", doc["display_name"]):
+        raise _bad("self_service_name", "People change their own display name in Settings.")
+
+    if payload.role is not None and payload.role != doc["role"]:
+        if payload.role not in ROLES:
+            raise _bad("invalid_role", "Unknown role.")
+        if is_self:
+            raise _bad("self_change", "You can't change your own role.")
+        if doc["role"] == "admin" and not doc["disabled"] and active_admins_except(username) == 0:
+            raise _bad("last_admin", "The workspace needs at least one active administrator.")
+        _ba_forward(request, "role", {"email": username, "role": payload.role}, "Could not change the role.")
+        users.update_one({"username": username}, {"$set": {"role": payload.role}})
+        doc["role"] = changes["role"] = payload.role
+
+    if payload.disabled is not None and payload.disabled != doc["disabled"]:
+        if payload.disabled:
+            if is_self:
+                raise _bad("self_change", "You can't disable your own account.")
+            if doc["role"] == "admin" and active_admins_except(username) == 0:
+                raise _bad("last_admin", "The workspace needs at least one active administrator.")
+            # Banning signs the person out everywhere; their API keys stop too.
+            _ba_forward(request, "ban", {"email": username}, "Could not disable the account.")
+            revoke_api_keys(username)
+        else:
+            _ba_forward(request, "unban", {"email": username}, "Could not enable the account.")
+        users.update_one({"username": username}, {"$set": {"disabled": payload.disabled}})
+        doc["disabled"] = changes["disabled"] = payload.disabled
+
+    if payload.plan is not None and payload.plan != (doc.get("plan") or settings.default_plan):
+        if payload.plan not in PLANS:
+            raise _bad("unknown_plan", "Unknown plan.")
+        users.update_one({"username": username}, {"$set": {"plan": payload.plan}},)
+        doc["plan"] = changes["plan"] = payload.plan
+
+    if changes:
+        _audit(admin, "user.update", username, changes)
+    return {
+        "username": username,
+        "display_name": doc["display_name"],
+        "role": doc["role"],
+        "plan": doc.get("plan") or settings.default_plan,
+        "disabled": doc["disabled"],
+    }
+
+
 @router.patch("/users/{username}")
-def update_user(username: str, payload: UserPatch, admin=Depends(require_admin)):
+def update_user(username: str, payload: UserPatch, request: Request, admin=Depends(require_admin)):
+    if better_auth.enabled():
+        return _ba_update_user(request, username, payload, admin)
     doc = _target(username)
     is_self = username == admin["username"]
     update, changes = {}, {}
@@ -364,6 +496,8 @@ class PasswordReset(BaseModel):
 
 @router.post("/users/{username}/password")
 def reset_password(username: str, payload: PasswordReset, admin=Depends(require_admin)):
+    if better_auth.enabled():
+        raise _bad("use_reset_link", "Create a password link instead; the person chooses their own password.", 409)
     _target(username)
     users.update_one({"username": username}, {"$set": {"password_hash": hash_password(payload.new_password)}})
     revoked = sessions.delete_many({"username": username}).deleted_count
@@ -373,10 +507,15 @@ def reset_password(username: str, payload: PasswordReset, admin=Depends(require_
 
 
 @router.post("/users/{username}/sessions/revoke")
-def revoke_sessions(username: str, admin=Depends(require_admin)):
-    _target(username)
+def revoke_sessions(username: str, request: Request, admin=Depends(require_admin)):
     if username == admin["username"]:
         raise _bad("self_change", "Use Settings → Account to sign out your other devices.")
+    if better_auth.enabled():
+        _ba_target(request, username)
+        _ba_forward(request, "revoke-sessions", {"email": username}, "Could not sign the person out.")
+        _audit(admin, "user.sessions_revoke", username, {})
+        return {"ok": True, "sessions_revoked": None}
+    _target(username)
     revoked = sessions.delete_many({"username": username}).deleted_count
     _audit(admin, "user.sessions_revoke", username, {"sessions_revoked": revoked})
     return {"ok": True, "sessions_revoked": revoked}
@@ -387,7 +526,7 @@ def revoke_sessions(username: str, admin=Depends(require_admin)):
 # --------------------------------------------------
 
 @router.get("/audit")
-def audit(admin=Depends(require_admin)):
+def audit(admin=Depends(require_manager)):
     return {
         "events": [
             {
@@ -400,3 +539,61 @@ def audit(admin=Depends(require_admin)):
             for doc in audit_log.find({}).sort("at", -1).limit(AUDIT_LIMIT)
         ]
     }
+
+
+# --------------------------------------------------
+# Invite and password links (Better Auth)
+# --------------------------------------------------
+
+def _require_better_auth():
+    if not better_auth.enabled():
+        raise _bad("not_available", "Invite links need AUTH_PROVIDER=better_auth.", 404)
+
+
+class NewInvite(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    role: str = "analyst"
+
+
+@router.get("/invites")
+def list_invites(request: Request, admin=Depends(require_manager)):
+    _require_better_auth()
+    status, body = better_auth.call("GET", "/internal/invites", request)
+    if status != 200:
+        better_auth.raise_for(status, body, "Could not load invites.")
+    return body
+
+
+@router.post("/invites", status_code=201)
+def create_invite(payload: NewInvite, request: Request, admin=Depends(require_admin)):
+    _require_better_auth()
+    if payload.role not in ROLES:
+        raise _bad("invalid_role", "Unknown role.")
+    status, body = better_auth.call("POST", "/internal/invites", request, {"name": payload.name, "role": payload.role})
+    if status != 201:
+        better_auth.raise_for(status, body, "Could not create the invite.")
+    _audit(admin, "invite.create", body.get("name"), {"role": payload.role, "expires_at": body.get("expires_at")})
+    return body
+
+
+@router.delete("/invites/{invite_id}")
+def revoke_invite(invite_id: str, request: Request, admin=Depends(require_admin)):
+    _require_better_auth()
+    if not re.fullmatch(r"[a-f0-9]{24}", invite_id):
+        raise _bad("not_found", "Invite not found.", 404)
+    status, body = better_auth.call("DELETE", f"/internal/invites/{invite_id}", request)
+    if status != 200:
+        better_auth.raise_for(status, body, "Could not revoke the invite.")
+    _audit(admin, "invite.revoke", invite_id)
+    return {"ok": True}
+
+
+@router.post("/users/{username}/reset-link", status_code=201)
+def create_reset_link(username: str, request: Request, admin=Depends(require_admin)):
+    _require_better_auth()
+    _ba_target(request, username)
+    body = _ba_forward(request, "reset-link", {"email": username}, "Could not create the password link.")
+    # The person is getting a new password: keys made under the old one stop now.
+    keys = revoke_api_keys(username)
+    _audit(admin, "user.password_link", username, {"api_keys_revoked": keys})
+    return body

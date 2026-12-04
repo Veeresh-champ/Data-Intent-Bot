@@ -10,7 +10,8 @@ Run it:
     # stdio, for Claude Desktop / Claude Code / local agents
     python -m mcp_server.server
 
-    # Streamable HTTP, for remote agents (http://127.0.0.1:8765/mcp)
+    # Streamable HTTP, for remote agents (http://127.0.0.1:8765/mcp).
+    # Requires MCP_HTTP_TOKEN: clients send "Authorization: Bearer <token>".
     python -m mcp_server.server --http --port 8765
 
 Environment:
@@ -18,12 +19,17 @@ Environment:
     QC_API_URL   backend base URL           (default http://127.0.0.1:8000)
     QC_API_KEY   a personal key, qc-...      (Settings -> API keys in the app)
     QC_PROJECT   optional default project id to scope every call
+    MCP_HTTP_TOKEN  required with --http: shared bearer token (32+ characters)
+                    every HTTP client must send. The server acts with QC_API_KEY's
+                    permissions, so never expose it without this token.
 """
 
 import argparse
 import contextvars
+import hmac
 import json
 import os
+import sys
 import uuid
 
 import warnings
@@ -36,6 +42,9 @@ warnings.filterwarnings("ignore", message=r"Field 'lifespan' has an incomplete d
                         module=r"pydantic_settings\..*")
 
 from mcp.server.fastmcp import Context, FastMCP  # noqa: E402
+from mcp.types import TextContent  # noqa: E402
+
+from mcp_server import ui  # noqa: E402
 
 API_URL = os.getenv("QC_API_URL", "http://127.0.0.1:8000").rstrip("/")
 API_KEY = os.getenv("QC_API_KEY", "")
@@ -51,8 +60,8 @@ IN_PROCESS = contextvars.ContextVar("in_process", default=None)
 mcp = FastMCP(
     "queryable-data-agent",
     instructions=(
-        "You are talking to a data agent that holds company and business datasets "
-        "(firmographics, HR technology, e-commerce, HR). Start with list_datasets to see what exists. "
+        "You are talking to a data agent that answers questions about the datasets its users "
+        "uploaded. Start with list_datasets to see what exists. "
         "Use ask_data for factual questions, find_opportunities for business use cases, and "
         "profile_options + match_profile to find accounts that fit the person you work for. "
         "Pass caller_context (one line about the person you work for: role, industry, market, goal) "
@@ -101,36 +110,52 @@ def _project(project):
     return project or DEFAULT_PROJECT
 
 
+def _with_ui(result, card):
+    """JSON text for every client, plus an MCP UI resource for hosts that render it."""
+
+    content = [TextContent(type="text", text=json.dumps(result, ensure_ascii=False, default=str))]
+    if isinstance(result, dict) and result.get("status") != "error":
+        try:
+            content.append(card())
+        except Exception:  # noqa: BLE001 - the UI is optional; the JSON is the answer
+            pass
+    return content
+
+
 @mcp.tool()
-async def list_datasets(ctx: Context, dataset: str | None = None, project: str | None = None) -> dict:
+async def list_datasets(ctx: Context, dataset: str | None = None, project: str | None = None) -> list:
     """List the datasets this agent can query: name, kind of records, row count and field names.
 
     Call this first. Pass dataset=<name> to get one dataset's field types and sample values.
     """
 
     params = {k: v for k, v in {"project": _project(project), "dataset": dataset}.items() if v}
-    return await _call("GET", "/api/agent/datasets", ctx, params=params or None)
+    result = await _call("GET", "/api/agent/datasets", ctx, params=params or None)
+    if dataset:  # one dataset's field details: JSON only
+        return [TextContent(type="text", text=json.dumps(result, ensure_ascii=False, default=str))]
+    return _with_ui(result, lambda: ui.datasets_card(result))
 
 
 @mcp.tool()
 async def ask_data(question: str, ctx: Context, caller_context: str | None = None,
-                   project: str | None = None) -> dict:
+                   project: str | None = None) -> list:
     """Ask a plain-English question about the data (counts, lists, rankings, comparisons, filters).
 
     Returns: status (answered | no_data | unanswerable | general | failed), answer text, the exact
     read-only query that ran, up to 50 result rows, intent, and suggested_next_questions.
-    caller_context: one line about the person you work for, e.g. "VP Sales at a payroll SaaS selling
-    into mid-size fintechs in India". Used for logging and evaluation, never for access.
+    caller_context: one line about the person you work for, e.g. "Head of Sales planning next
+    quarter's targets". Used for logging and evaluation, never for access.
     """
 
-    return await _call("POST", "/api/agent/ask", ctx, caller_context,
-                       json={"question": question, "project": _project(project)})
+    result = await _call("POST", "/api/agent/ask", ctx, caller_context,
+                         json={"question": question, "project": _project(project)})
+    return _with_ui(result, lambda: ui.answer_card(question, result))
 
 
 @mcp.tool()
 async def find_opportunities(ctx: Context, caller_context: str | None = None,
                              project: str | None = None) -> dict:
-    """Business use cases the data supports (e.g. international payroll, pre-renewal campaign,
+    """Business use cases the data supports (e.g. a pre-renewal campaign, expansion,
     cloud migration), each with status, recommended action, timing and the top accounts with the
     field-level evidence behind them. 'needs_data' means the field is missing, not that the answer is no.
     """
@@ -195,6 +220,35 @@ def research_for(person: str) -> str:
             "insight give the numbers, the query or evidence behind it, and why it matters to them.")
 
 
+class BearerTokenMiddleware:
+    """ASGI middleware: every HTTP request must carry the shared bearer token."""
+
+    def __init__(self, app, token):
+        self.app = app
+        self.token = token.encode("utf-8")
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+        headers = dict(scope.get("headers") or [])
+        scheme, _, value = headers.get(b"authorization", b"").partition(b" ")
+        if scheme.lower() != b"bearer" or not hmac.compare_digest(value.strip(), self.token):
+            body = json.dumps({"error": "unauthorized", "message": "Send Authorization: Bearer <MCP_HTTP_TOKEN>."}).encode()
+            await send({"type": "http.response.start", "status": 401,
+                        "headers": [(b"content-type", b"application/json"), (b"www-authenticate", b"Bearer")]})
+            await send({"type": "http.response.body", "body": body})
+            return
+        return await self.app(scope, receive, send)
+
+
+def http_app(token):
+    """The Streamable HTTP app behind bearer-token authentication."""
+
+    if len(token or "") < 32:
+        raise ValueError("MCP_HTTP_TOKEN must be set to 32+ random characters to serve MCP over HTTP.")
+    return BearerTokenMiddleware(mcp.streamable_http_app(), token)
+
+
 def main():
     parser = argparse.ArgumentParser(description="Queryable Data Agent MCP server")
     parser.add_argument("--http", action="store_true", help="serve Streamable HTTP instead of stdio")
@@ -202,9 +256,14 @@ def main():
     parser.add_argument("--port", type=int, default=8765)
     args = parser.parse_args()
     if args.http:
-        mcp.settings.host = args.host
-        mcp.settings.port = args.port
-        mcp.run(transport="streamable-http")
+        import uvicorn
+
+        try:
+            app = http_app(os.getenv("MCP_HTTP_TOKEN", ""))
+        except ValueError as error:
+            print(error, file=sys.stderr)
+            sys.exit(2)
+        uvicorn.run(app, host=args.host, port=args.port)
     else:
         mcp.run()
 

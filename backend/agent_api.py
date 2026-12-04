@@ -211,8 +211,8 @@ def _answer_status(trace, answer, rows):
 
 MANIFEST = {
     "name": "Queryable Data Agent",
-    "description": "Answers questions about company and business datasets (firmographics, HR tech, "
-                   "e-commerce, HR) with read-only, validated MongoDB queries. Every answer includes the "
+    "description": "Answers questions about the business datasets uploaded to this workspace "
+                   "with read-only, validated MongoDB queries. Every answer includes the "
                    "query that ran and the rows it returned, so nothing is invented.",
     "auth": "Authorization: Bearer qc-<personal API key>",
     "identify_yourself": {"X-Agent-Name": "your agent's name", "X-Agent-Session": "one conversation id",

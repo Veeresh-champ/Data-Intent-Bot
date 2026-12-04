@@ -39,6 +39,7 @@ from backend.auth import (
     users,
     verify_password,
 )
+from backend import better_auth
 from backend.config import settings
 from backend.db import db
 
@@ -299,10 +300,15 @@ class ProfileUpdate(BaseModel):
 
 
 @router.patch("/profile")
-def update_profile(payload: ProfileUpdate, user=Depends(require_session_user)):
+def update_profile(payload: ProfileUpdate, request: Request, user=Depends(require_session_user)):
     name = " ".join(payload.display_name.split())
     if not name:
         raise HTTPException(status_code=422, detail={"code": "invalid_name", "message": "Enter a name."})
+    if better_auth.enabled():
+        status, body = better_auth.forward_auth_api("POST", "/api/auth/update-user", request, {"name": name})
+        if status != 200:
+            better_auth.raise_for(status, body, "Could not update your name.")
+        better_auth.forget_user(user["username"])
     users.update_one({"username": user["username"]}, {"$set": {"display_name": name}})
     return {"display_name": name}
 
@@ -319,6 +325,24 @@ def _current_token_hash(request):
 
 @router.post("/password")
 def change_password(payload: PasswordChange, request: Request, user=Depends(require_session_user)):
+    if better_auth.enabled():
+        # Better Auth checks the current password, stores the new one and signs
+        # out the other devices; API keys made under the old password stop here.
+        status, body = better_auth.forward_auth_api("POST", "/api/auth/change-password", request, {
+            "currentPassword": payload.current_password,
+            "newPassword": payload.new_password,
+            "revokeOtherSessions": True,
+        })
+        if status != 200:
+            if status in (400, 401):
+                raise HTTPException(status_code=400, detail={
+                    "code": "wrong_password",
+                    "message": "Your current password is incorrect, or the new one is too short (10+ characters).",
+                })
+            better_auth.raise_for(status, body, "Could not change your password.")
+        keys = revoke_api_keys(user["username"])
+        record_event("password.change", user["username"], request, {"api_keys_revoked": keys})
+        return {"ok": True}
     record = _user_record(user["username"])
     if not verify_password(payload.current_password, record.get("password_hash", "")):
         raise HTTPException(
@@ -339,6 +363,11 @@ def change_password(payload: PasswordChange, request: Request, user=Depends(requ
 
 @router.post("/sessions/revoke")
 def revoke_other_sessions(request: Request, user=Depends(require_session_user)):
+    if better_auth.enabled():
+        status, body = better_auth.forward_auth_api("POST", "/api/auth/revoke-other-sessions", request, {})
+        if status != 200:
+            better_auth.raise_for(status, body, "Could not sign out your other devices.")
+        return {"revoked": None}
     result = sessions.delete_many(
         {"username": user["username"], "token_hash": {"$ne": _current_token_hash(request)}}
     )

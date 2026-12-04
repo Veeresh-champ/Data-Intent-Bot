@@ -1,7 +1,12 @@
-"""Agent map and integrations (admin only).
+"""Agent map and integrations (managers and administrators).
 
-    GET /api/admin/agents        -> every agent in the system, the data each one
-                                    sits on, and how they hand off to each other
+Both routes need a browser session with role ``manager`` or ``admin``
+(``require_manager``). The datasets listed in the map are limited to the
+ones the requesting user may read (``projects.allowed_collections``), so a
+private upload of another user never shows up, not even its name or size.
+
+    GET /api/admin/agents        -> every agent in the system, the datasets the
+                                    caller may read, and how agents hand off
     GET /api/admin/integrations  -> tools the agent connects to today, and the
                                     candidates for the next integration
 
@@ -12,10 +17,11 @@ switched on.
 
 from fastapi import APIRouter, Depends
 
-from backend.admin import require_member
+from backend import projects
+from backend.admin import require_manager
 from backend.config import SEPARATE_DATASET_COLLECTIONS, settings
 from backend.data_catalog import uploaded_names
-from backend.db import business_collection_names, db
+from backend.db import read_db
 from backend.schema_discovery import get_schema
 
 router = APIRouter(prefix="/api/admin", tags=["agents"])
@@ -23,11 +29,14 @@ router = APIRouter(prefix="/api/admin", tags=["agents"])
 GEO_HINTS = ("country", "city", "state", "region", "location")
 
 
-def _collections():
-    schema = get_schema()
+def _collections(user):
+    """Datasets ``user`` may read (never another user's private upload)."""
+
+    schema = get_schema(all_collections=True)
     uploads = uploaded_names()
+    allowed = projects.allowed_collections(user, None)
     out = []
-    for name in business_collection_names():
+    for name in sorted(allowed):
         fields = list(schema.get(name, {}))
         if name in uploads:
             kind = "upload"
@@ -38,7 +47,7 @@ def _collections():
         out.append({
             "id": f"data:{name}",
             "name": name,
-            "documents": db[name].estimated_document_count(),
+            "documents": read_db[name].estimated_document_count(),
             "fields": len(fields),
             "kind": kind,
             "geo": any(hint in field.lower() for field in fields for hint in GEO_HINTS),
@@ -46,8 +55,8 @@ def _collections():
     return out
 
 
-def agent_map():
-    collections = _collections()
+def agent_map(user):
+    collections = _collections(user)
     every = [c["id"] for c in collections]
     geo = [c["id"] for c in collections if c["geo"]]
     dashboards = [c["id"] for c in collections if c["kind"] in {"sample", "hr"}]
@@ -111,8 +120,8 @@ def agent_map():
 
 
 @router.get("/agents")
-def get_agents(admin=Depends(require_member)):
-    return agent_map()
+def get_agents(user=Depends(require_manager)):
+    return agent_map(user)
 
 
 def integrations():
@@ -141,7 +150,7 @@ def integrations():
         {"id": "gsheets", "name": "Google Sheets / OneDrive sync", "effort": "M", "impact": "Medium",
          "why": "Keeps an uploaded dataset in sync with a live spreadsheet instead of one-off uploads."},
         {"id": "crm", "name": "CRM connector (HubSpot / Salesforce)", "effort": "L", "impact": "High",
-         "why": "Pull accounts and deals in as datasets so SPAN data can be joined with pipeline data."},
+         "why": "Pull accounts and deals in as datasets so uploaded data can be joined with pipeline data."},
         {"id": "webhook", "name": "Scheduled reports / webhooks", "effort": "S", "impact": "Medium",
          "why": "Run a saved question on a schedule and post the result to email or a webhook."},
     ]
@@ -149,5 +158,5 @@ def integrations():
 
 
 @router.get("/integrations")
-def get_integrations(admin=Depends(require_member)):
+def get_integrations(user=Depends(require_manager)):
     return integrations()

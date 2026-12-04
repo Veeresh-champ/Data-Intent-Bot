@@ -465,10 +465,10 @@ def test_monitor_stops_when_owner_loses_access(app_client, user, people):
     created = app_client.post("/api/monitors", json={
         "name": "Units", "collection": "intel_sales", "op": "sum", "field": "units", "rule": "above", "threshold": 100})
     assert created.json()["check"]["value"] == 17.0
-    # The dataset is deleted: the next check reports an error, it never reads stale data.
+    # The dataset is deleted: its monitors go with it, so nothing can read stale data.
     assert app_client.delete("/api/catalog/intel_sales").status_code == 200
-    checked = app_client.post(f"/api/monitors/{created.json()['monitor']['id']}/check").json()
-    assert checked["check"]["status"] == "error"
+    checked = app_client.post(f"/api/monitors/{created.json()['monitor']['id']}/check")
+    assert checked.status_code == 404
 
 
 def test_saved_questions_are_private_and_deduplicated(app_client, user, people):

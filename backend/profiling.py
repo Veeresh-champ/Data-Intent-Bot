@@ -21,7 +21,8 @@ in the data stay ``None``; nothing is filled in.
 
 import re
 
-from backend.db import db
+from backend.config import settings
+from backend.db import read_db
 from backend.geo import lookup
 
 SCAN_LIMIT = 5000
@@ -58,10 +59,17 @@ def pretty(field):
     return text[:1].upper() + text[1:]
 
 
+def scan(collection, limit=None):
+    """First ``SCAN_LIMIT`` documents of a dataset: read-only connection, time limit."""
+
+    cursor = read_db[collection].find({}, {"_id": 0}, max_time_ms=settings.mongo_max_time_ms)
+    return list(cursor.limit(limit or SCAN_LIMIT))
+
+
 def field_roles(collection, docs=None):
     """{role: [field, ...]} for one collection, best field first."""
 
-    docs = docs if docs is not None else list(db[collection].find({}, {"_id": 0}).limit(SCAN_LIMIT))
+    docs = docs if docs is not None else scan(collection)
     values = {}
     for doc in docs:
         for field, value in doc.items():
@@ -136,7 +144,7 @@ def accounts(collection, roles=None, docs=None):
     """One record per company (name + country). Repeated rows are merged:
     the first non-empty value of each field wins, and ``rows`` counts them."""
 
-    docs = docs if docs is not None else list(db[collection].find({}, {"_id": 0}).limit(SCAN_LIMIT))
+    docs = docs if docs is not None else scan(collection)
     roles = roles or field_roles(collection, docs)
     merged = {}
     for doc in docs:

@@ -107,7 +107,7 @@ def test_session_token_is_not_stored_in_plaintext(app_client, user):
 
 
 def test_auth_config_is_public(app_client):
-    assert app_client.get("/api/auth/config").json() == {"signup_enabled": settings.allow_signup}
+    assert app_client.get("/api/auth/config").json() == {"signup_enabled": settings.allow_signup, "provider": "local"}
 
 @pytest.fixture()
 def signup_on(monkeypatch):

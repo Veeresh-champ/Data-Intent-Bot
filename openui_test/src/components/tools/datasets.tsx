@@ -6,10 +6,11 @@ import { Database } from "lucide-react";
 import { useApi } from "@/components/tools/shared";
 
 /**
- * Which dataset the Insights dashboard and Analytics lab show: the default
- * SPAN companies & sales data, or the separate IBM HR attrition data
- * (GET /api/datasets). The choice is remembered per browser and shared by
- * both pages.
+ * Which of the built-in dashboards the Insights studio and Analytics lab show
+ * below their project views (GET /api/datasets). The backend lists a dashboard
+ * only when its collection exists and the user may read it, so on a fresh
+ * database the list is empty and no classic panel is shown. The choice is
+ * remembered per browser and shared by both pages.
  */
 
 export type DatasetId = "span" | "ibm_hr";
@@ -18,17 +19,17 @@ type Dataset = { id: DatasetId; label: string; description: string };
 const KEY = "qc-dataset";
 const EVENT = "qc-dataset-change";
 
-function stored(): DatasetId {
+function stored(): string | null {
   try {
-    return window.localStorage.getItem(KEY) === "ibm_hr" ? "ibm_hr" : "span";
+    return window.localStorage.getItem(KEY);
   } catch {
-    return "span";
+    return null;
   }
 }
 
 export function useDataset() {
   const { data } = useApi<{ datasets: Dataset[] }>("/api/datasets");
-  const [choice, setChoice] = useState<DatasetId>("span");
+  const [choice, setChoice] = useState<string | null>(null);
 
   useEffect(() => {
     const sync = () => setChoice(stored());
@@ -38,8 +39,9 @@ export function useDataset() {
   }, []);
 
   const datasets = data?.datasets ?? [];
-  // Fall back to the default when the stored choice is not (or no longer) available.
-  const dataset: DatasetId = datasets.some((d) => d.id === choice) ? choice : "span";
+  // Fall back to the first available dataset when the stored choice is not (or
+  // no longer) available; null when there is none (nothing to show).
+  const dataset: DatasetId | null = datasets.find((d) => d.id === choice)?.id ?? datasets[0]?.id ?? null;
 
   const setDataset = useCallback((id: DatasetId) => {
     try {

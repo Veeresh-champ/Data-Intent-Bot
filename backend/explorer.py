@@ -20,7 +20,9 @@ Safety rules:
   The built-in sample collections are read-only. Every edit stores the old
   value in ``app_dataset_edits`` so it can be undone, and is audit-logged.
 * Personal data (e-mail, phone, names...) is masked for viewers who cannot
-  manage the dataset, exactly as in chat answers.
+  manage the dataset, exactly as in chat answers. Those viewers also cannot
+  search, filter or sort on a personal-data column (``guardrails.is_pii_field``):
+  counting matches for "email starts with a" would reveal the masked values.
 * Exports neutralise spreadsheet formulas (CSV/formula injection).
 """
 
@@ -135,17 +137,25 @@ def _coerce(value, kind):
     return value
 
 
-def _build_match(columns, q=None, filters=None):
+def _build_match(columns, q=None, filters=None, protect_pii=False):
+    """MongoDB filter from the search box and the filter list.
+
+    ``protect_pii`` (viewers who see masked values): free-text search skips
+    personal-data columns and a filter on one is refused, so matches cannot
+    be used to recover what the masking hides.
+    """
+
     by_name = {c["name"]: c for c in columns}
+    searchable = [c for c in columns if not (protect_pii and is_pii_field(c["name"]))]
     clauses = []
     if q:
         text = str(q).strip()[:200]
         if text:
             pattern = {"$regex": re.escape(text), "$options": "i"}
-            ors = [{c["name"]: pattern} for c in columns if c["type"] in {"str", "date", "datetime"}]
+            ors = [{c["name"]: pattern} for c in searchable if c["type"] in {"str", "date", "datetime"}]
             try:
                 number = float(text.replace(",", ""))
-                ors += [{c["name"]: number} for c in columns if c["type"] in {"int", "float"}]
+                ors += [{c["name"]: number} for c in searchable if c["type"] in {"int", "float"}]
             except ValueError:
                 pass
             clauses.append({"$or": ors} if ors else {"_id": None})
@@ -155,6 +165,8 @@ def _build_match(columns, q=None, filters=None):
         column, op, value = item.get("column"), item.get("op", "eq"), item.get("value")
         if column not in by_name or op not in FILTER_OPS:
             raise _bad("bad_filter", f"Unknown column or operator in filter: {column} {op}.")
+        if protect_pii and is_pii_field(column):
+            raise _bad("pii_filter", f"'{column}' holds personal data and cannot be filtered on.")
         kind = by_name[column]["type"]
         if op == "empty":
             clauses.append({"$or": [{column: {"$exists": False}}, {column: None}, {column: ""}]})
@@ -174,6 +186,13 @@ def _build_match(columns, q=None, filters=None):
     if not clauses:
         return {}
     return clauses[0] if len(clauses) == 1 else {"$and": clauses}
+
+
+def _check_sort(sort, can_edit):
+    """Sorting by a masked column would reveal the order of its hidden values."""
+
+    if sort and not can_edit and is_pii_field(sort):
+        raise _bad("pii_filter", f"'{sort}' holds personal data and cannot be sorted on.")
 
 
 def _parse_filters(raw):
@@ -261,12 +280,13 @@ def rows(
 ):
     doc, can_edit = _access(user, name)
     columns = _columns(name, doc)
-    match = _build_match(columns, q, _parse_filters(filters))
+    match = _build_match(columns, q, _parse_filters(filters), protect_pii=not can_edit)
     collection = read_db[name]
     total_all = collection.estimated_document_count()
-    total = collection.count_documents(match) if match else total_all
+    total = collection.count_documents(match, maxTimeMS=10_000) if match else total_all
     if sort and sort not in {c["name"] for c in columns}:
         raise _bad("bad_sort", f"Unknown sort column '{sort}'.")
+    _check_sort(sort, can_edit)
     order = [(sort, 1 if dir == "asc" else -1), ("_id", 1)] if sort else [("_id", 1)]
     cursor = collection.find(match, sort=order, skip=(page - 1) * size, limit=size, max_time_ms=10_000)
     return {
@@ -321,7 +341,7 @@ def profile(name: str, user=Depends(require_user)):
             "top": [] if column["pii"] and not can_edit else
                    [{"value": value, "count": count} for value, count in counts.most_common(6)],
         }
-        if numbers and len(numbers) >= max(1, len(filled) // 2):
+        if numbers and len(numbers) >= max(1, len(filled) // 2) and not (column["pii"] and not can_edit):
             ordered = sorted(numbers)
             q1, q3 = _quantile(ordered, 0.25), _quantile(ordered, 0.75)
             iqr = q3 - q1
@@ -405,9 +425,10 @@ def export(
     if columns:
         wanted = [c for c in columns.split(",") if c in names]
         names = wanted or names
-    match = _build_match(all_columns, q, _parse_filters(filters))
+    match = _build_match(all_columns, q, _parse_filters(filters), protect_pii=not can_edit)
     if sort and sort not in {c["name"] for c in all_columns}:
         raise _bad("bad_sort", f"Unknown sort column '{sort}'.")
+    _check_sort(sort, can_edit)
     order = [(sort, 1 if dir == "asc" else -1), ("_id", 1)] if sort else [("_id", 1)]
     raw = list(read_db[name].find(match, {"_id": 0}, sort=order, limit=MAX_EXPORT_ROWS, max_time_ms=30_000))
     if not can_edit:

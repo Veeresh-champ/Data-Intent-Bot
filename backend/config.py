@@ -105,7 +105,24 @@ class Settings:
     jev_timeout_seconds: float = _float("JEV_TIMEOUT_SECONDS", 8)
     jev_min_confidence: float = _float("JEV_MIN_CONFIDENCE", 0.6)
 
-    # Authentication
+    # Authentication provider:
+    #   better_auth - production. Sign-in, sessions and accounts are handled by
+    #                 the Better Auth service (auth-service/); this backend asks
+    #                 it who the session cookie belongs to.
+    #   local       - the original built-in username/password login (development
+    #                 and the automated tests).
+    auth_provider: str = os.getenv("AUTH_PROVIDER", "local").strip().lower()
+    auth_service_url: str = os.getenv("AUTH_SERVICE_URL", "http://127.0.0.1:4000").rstrip("/")
+    auth_internal_secret: str = os.getenv("AUTH_INTERNAL_SECRET", "")
+    # How long a verified Better Auth session is trusted before asking again.
+    auth_session_cache_seconds: int = _int("AUTH_SESSION_CACHE_SECONDS", 10)
+
+    # Environment: "production" turns on the fresh-deployment safety checks.
+    app_env: str = os.getenv("APP_ENV", "development").strip().lower()
+    # Create the demo projects for the bundled sample datasets at startup.
+    # Off by default: a fresh deployment starts with an empty library.
+    seed_sample_projects: bool = _bool("SEED_SAMPLE_PROJECTS", False)
+
     session_cookie_name: str = os.getenv("SESSION_COOKIE_NAME", "qc_session")
     session_ttl_minutes: int = _int("SESSION_TTL_MINUTES", 480)
     session_idle_minutes: int = _int("SESSION_IDLE_MINUTES", 60)
@@ -193,3 +210,29 @@ INTERNAL_COLLECTIONS = frozenset(
      "app_artifacts", "app_datasets", "app_dataset_edits", "app_projects", "app_catalog_meta", "agent_query_log",
      "security_log", "app_dataset_versions", "app_monitors", "app_saved_questions"}
 )
+
+
+# Database names that belong to development, tests or MongoDB itself. A
+# production deployment must use its own fresh database.
+NON_PRODUCTION_DATABASES = {"queryable_chatbot", "queryable_chatbot_test", "test", "admin", "local", "config"}
+
+
+def production_problems(config=None):
+    """Settings that are unsafe for APP_ENV=production (empty list = fine)."""
+
+    config = config or settings
+    if config.app_env != "production":
+        return []
+    problems = []
+    if config.auth_provider != "better_auth":
+        problems.append("AUTH_PROVIDER must be better_auth (invite-only accounts).")
+    elif len(config.auth_internal_secret) < 32:
+        problems.append("AUTH_INTERNAL_SECRET must be set to 32+ random characters.")
+    if config.allow_signup:
+        problems.append("ALLOW_SIGNUP must be false.")
+    if config.mongodb_db in NON_PRODUCTION_DATABASES:
+        problems.append(f"MONGODB_DB '{config.mongodb_db}' is a development/test database; use a fresh one.")
+    if config.seed_sample_projects:
+        problems.append("SEED_SAMPLE_PROJECTS must be false (the library starts empty).")
+    return problems
+

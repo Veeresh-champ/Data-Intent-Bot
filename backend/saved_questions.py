@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field
 from backend import projects
 from backend.admin import require_member
 from backend.auth import require_user
+from backend.config import settings
 from backend.db import db, read_db
 from backend.guardrails import GuardrailViolation, check_question
 
@@ -84,7 +85,10 @@ def suggestions(user=Depends(require_user)):
     labels = {d["name"]: d.get("label") for d in db["app_datasets"].find({"name": {"$in": allowed}}, {"name": 1, "label": 1})}
     groups = []
     for name in allowed[:15]:
-        docs = list(read_db[name].find({}, {"_id": 0}).limit(300))
+        try:
+            docs = list(read_db[name].find({}, {"_id": 0}, max_time_ms=settings.mongo_max_time_ms).limit(300))
+        except Exception:  # noqa: BLE001 - a slow dataset only loses its suggestions
+            continue
         if not docs:
             continue
         label = labels.get(name) or name.replace("_", " ").title()

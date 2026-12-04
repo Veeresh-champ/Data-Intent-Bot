@@ -202,8 +202,12 @@ def test_playground_runs_real_mcp_session(admin_client, fake_agent):
     body = admin_client.post("/api/agent/playground/mcp",
                              json={"tool": "ask_data", "arguments": {"question": "Companies in India?"}}).json()
     assert body["ok"], body
-    assert [s["step"] for s in body["signals"]] == ["initialize", "tools/list", "tools/call ask_data"]
+    assert [s["step"] for s in body["signals"]] == ["initialize", "tools/list", "tools/call ask_data", "ui resource"]
     assert body["result"]["row_count"] == 2
+    # MCP UI: an interactive ui:// HTML view comes back next to the JSON.
+    (view,) = body["ui_resources"]
+    assert view["uri"].startswith("ui://queryable/answer/") and view["mimeType"] == "text/html"
+    assert "Companies in India?" in view["text"] and "<script src" not in view["text"]
     entry = agent_api.LOG.find_one({"tool": "ask_data"})
     assert entry["channel"] == "mcp" and entry["agent"] == "playground"
 
@@ -225,19 +229,19 @@ def test_playground_personal_agent(admin_client, fake_agent, monkeypatch):
             {"id": "c1", "type": "function", "function": {"name": "list_datasets", "arguments": "{}"}}]},
         {"role": "assistant", "content": None, "tool_calls": [
             {"id": "c2", "type": "function", "function": {
-                "name": "ask_data", "arguments": '{"question": "Companies in India?", "caller_context": "HR lead"}'}}]},
+                "name": "ask_data", "arguments": '{"question": "Top regions by revenue?", "caller_context": "People lead"}'}}]},
         {"role": "assistant", "content": '{"insights": [{"title": "Two companies", "detail": "Alpha, Beta", '
                                          '"why_it_matters": "targets"}], "data_gaps": []}'},
         {"role": "assistant", "content": '{"relevance": 4, "grounding": 5, "actionability": 4, "verdict": "ok"}'},
     ])
     monkeypatch.setattr(personal_agent, "llm", lambda *a, **k: next(script))
-    body = admin_client.post("/api/agent/playground/personal", json={"persona_id": "hr-director-attrition"}).json()
+    body = admin_client.post("/api/agent/playground/personal", json={"persona_id": "people-lead"}).json()
     assert body["ok"], body
     assert [c["tool"] for c in body["calls"]] == ["list_datasets", "ask_data"]
     assert body["calls"][1]["summary"] == "answered · 2 rows"
     assert body["result"]["insights"][0]["title"] == "Two companies"
     assert body["judge"]["grounding"] == 5
-    assert agent_api.LOG.find_one({"agent": "persona-hr-director-attrition", "tool": "ask_data"})
+    assert agent_api.LOG.find_one({"agent": "persona-people-lead", "tool": "ask_data"})
 
 
 def test_playground_personal_agent_without_model(admin_client, monkeypatch):
@@ -247,7 +251,7 @@ def test_playground_personal_agent_without_model(admin_client, monkeypatch):
         raise personal_agent.AgentError("OPENROUTER_API_KEY is not set")
 
     monkeypatch.setattr(personal_agent, "llm", no_model)
-    body = admin_client.post("/api/agent/playground/personal", json={"persona_id": "fintech-licensed"}).json()
+    body = admin_client.post("/api/agent/playground/personal", json={"persona_id": "finance-controller"}).json()
     assert body["ok"] is False and "OPENROUTER_API_KEY" in body["error"]
 
 
@@ -257,3 +261,31 @@ def test_a2a_reachable_under_api(admin_client, fake_agent):
     task = admin_client.post("/api/a2a", json={"jsonrpc": "2.0", "id": 1, "method": "message/send", "params": {
         "message": {"role": "user", "parts": [{"kind": "text", "text": "Companies in India?"}]}}}).json()["result"]
     assert task["status"]["state"] == "completed"
+
+
+def test_mcp_ui_escapes_data_and_has_no_external_loads():
+    from mcp_server import ui
+
+    hostile = '<img src=x onerror=alert(1)>'
+    card = ui.answer_card(hostile, {"status": "answered", "answer": hostile,
+                                    "rows": [{"name": hostile, "n": 3}],
+                                    "suggested_next_questions": ['"><script>alert(1)</script>']})
+    html_text = card.resource.text
+    assert str(card.resource.uri).startswith("ui://") and card.resource.mimeType == "text/html"
+    assert "<img src=x" not in html_text and "&lt;img src=x onerror=alert(1)&gt;" in html_text
+    assert "<script>alert(1)</script>" not in html_text
+    for marker in ("http://", "https://", "<link", "@import", "src="):
+        assert marker not in html_text.replace("&lt;img src=x", ""), marker
+
+
+def test_mcp_http_transport_requires_token():
+    from fastapi.testclient import TestClient
+
+    from mcp_server.server import http_app
+
+    import pytest as _pytest
+    with _pytest.raises(ValueError):
+        http_app("short")
+    client = TestClient(http_app("t" * 40))
+    assert client.post("/mcp", json={}).status_code == 401
+    assert client.post("/mcp", json={}, headers={"Authorization": "Bearer wrong"}).status_code == 401

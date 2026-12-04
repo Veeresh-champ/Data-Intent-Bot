@@ -2,7 +2,7 @@
 
 Usage (from the project root, with the virtual environment active):
 
-    python -m scripts.create_user <username> [--display-name "Name"] [--role analyst|admin]
+    python -m scripts.create_user <username> [--display-name "Name"] [--role analyst|manager|admin]
 
 The password is prompted for (not echoed). Use --reset to change the
 password of an existing user.
@@ -22,7 +22,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("username")
     parser.add_argument("--display-name")
-    parser.add_argument("--role", default="analyst", choices=["analyst", "admin"])
+    parser.add_argument("--role", default="analyst", choices=["analyst", "manager", "admin"])
     parser.add_argument("--reset", action="store_true", help="reset an existing user's password")
     parser.add_argument("--password-stdin", action="store_true", help="read the password from stdin")
     args = parser.parse_args()

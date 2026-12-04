@@ -134,7 +134,8 @@ export default function CloudChat() {
   }, []);
 
   // Welcome-screen questions built from the columns of the datasets this user
-  // can read (any upload works); the sample-data templates are the fallback.
+  // can read (any upload works). With no datasets yet (a fresh deployment) the
+  // generic, dataset-agnostic starters from lib/starters stay in place.
   const [templates, setTemplates] = useState<PromptTemplate[]>(PROMPT_TEMPLATES);
   const [starters, setStarters] = useState(STARTERS);
   useEffect(() => {
@@ -283,7 +284,7 @@ export default function CloudChat() {
             <IntegrationsPage />
           </AgentInterface.Route>
           <AgentInterface.Route path={TOOL_ROUTES.admin}>
-            <AdminPage isAdmin={user?.role === "admin"} canManageUsers={user?.role === "admin"} />
+            <AdminPage isAdmin={user?.role === "admin" || user?.role === "manager"} canManageUsers={user?.role === "admin"} />
           </AgentInterface.Route>
           <AgentInterface.Route path={TOOL_ROUTES.settings}>
             <SettingsPage

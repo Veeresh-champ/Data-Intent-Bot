@@ -1,7 +1,9 @@
-# Render Blueprint for the FastAPI backend (Dashboard -> New -> Blueprint).
-# The Next.js frontend is deployed separately to Cloudflare Workers
-# (see openui_test/wrangler.jsonc) and proxies /api/* to this service.
+# Render Blueprint: FastAPI backend + Better Auth service (Dashboard -> New -> Blueprint).
+# The Next.js frontend is deployed separately (Cloudflare Workers, see
+# openui_test/wrangler.jsonc) and proxies /api/auth/* to the auth service and
+# every other /api/* to the backend.
 # Values marked sync: false are asked for once when the Blueprint is created.
+# Both services use their OWN fresh databases (never the development one).
 
 services:
   - type: web
@@ -15,20 +17,31 @@ services:
     envVars:
       - key: PORT
         value: "8000"
+      # production: the API refuses to start with unsafe settings
+      - key: APP_ENV
+        value: production
       - key: MONGODB_URI
         sync: false
       - key: MONGODB_DB
-        value: queryable_chatbot
+        value: intentbot_prod_app
       - key: OPENROUTER_API_KEY
         sync: false
-      # The Cloudflare Workers URL of the frontend, e.g.
-      # https://queryable-chatbot.<subdomain>.workers.dev
+      # The public URL of the frontend, e.g. https://intentbot.example.com
       - key: FRONTEND_URL
         sync: false
       - key: COOKIE_SECURE
         value: "true"
-      # Accounts are created by an admin (Admin console / scripts/create_user.py).
+      # Accounts come from invite links issued by an administrator.
+      - key: AUTH_PROVIDER
+        value: better_auth
+      - key: AUTH_SERVICE_URL
+        sync: false
+      # Same value as AUTH_INTERNAL_SECRET on the auth service (32+ characters).
+      - key: AUTH_INTERNAL_SECRET
+        sync: false
       - key: ALLOW_SIGNUP
+        value: "false"
+      - key: SEED_SAMPLE_PROJECTS
         value: "false"
       - key: SELF_SERVICE_PLANS
         value: "false"
@@ -37,3 +50,39 @@ services:
         sync: false
       - key: GRAPHITI_ENABLED
         value: "false"
+
+  - type: web
+    name: intentbot-auth
+    runtime: docker
+    plan: free
+    region: singapore
+    rootDir: auth-service
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /healthz
+    autoDeploy: true
+    envVars:
+      - key: PORT
+        value: "4000"
+      - key: MONGODB_URI
+        sync: false
+      - key: MONGODB_AUTH_DB
+        value: intentbot_prod_auth
+      - key: MONGODB_APP_DB
+        value: intentbot_prod_app
+      - key: FRONTEND_URL
+        sync: false
+      - key: BETTER_AUTH_SECRET
+        generateValue: true
+      - key: AUTH_INTERNAL_SECRET
+        sync: false
+      # Optional single sign-on (only invited people can use it)
+      - key: GOOGLE_CLIENT_ID
+        sync: false
+      - key: GOOGLE_CLIENT_SECRET
+        sync: false
+      - key: MICROSOFT_CLIENT_ID
+        sync: false
+      - key: MICROSOFT_CLIENT_SECRET
+        sync: false
+      - key: MICROSOFT_TENANT_ID
+        sync: false

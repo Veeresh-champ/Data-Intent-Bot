@@ -122,14 +122,32 @@ async def run_mcp(payload: McpCall, request: Request, admin=Depends(require_admi
             result = await session.call_tool(payload.tool, payload.arguments)
             text = "\n".join(getattr(c, "text", "") for c in result.content)
             parsed = personal_agent.parse_json(text)
+            ui_resources = _ui_resources(result)
             failed = bool(result.isError) or (isinstance(parsed, dict) and parsed.get("status") == "error")
             _signal(signals, f"tools/call {payload.tool}",
                     personal_agent._summary(payload.tool, parsed) if not result.isError else text[:300],
                     not failed, t2)
     except Exception as error:  # noqa: BLE001 - reported as a red signal, never a 500
         _signal(signals, "error", _describe(error), False)
-        return {"ok": False, "signals": signals, "result": None}
-    return {"ok": not failed, "signals": signals, "result": parsed}
+        return {"ok": False, "signals": signals, "result": None, "ui_resources": []}
+    if ui_resources:
+        _signal(signals, "ui resource", f"{len(ui_resources)} interactive view(s) returned (MCP UI).", True)
+    return {"ok": not failed, "signals": signals, "result": parsed, "ui_resources": ui_resources}
+
+
+def _ui_resources(result):
+    """MCP UI resources (ui://, text/html) embedded in a tool result."""
+
+    out = []
+    for item in result.content:
+        resource = getattr(item, "resource", None)
+        if getattr(item, "type", None) != "resource" or resource is None:
+            continue
+        uri = str(getattr(resource, "uri", ""))
+        text = getattr(resource, "text", None)
+        if uri.startswith("ui://") and getattr(resource, "mimeType", "") == "text/html" and isinstance(text, str):
+            out.append({"uri": uri, "mimeType": "text/html", "text": text[:200_000]})
+    return out
 
 
 class PersonalRun(BaseModel):

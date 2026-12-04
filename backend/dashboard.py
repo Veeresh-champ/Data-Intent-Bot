@@ -66,7 +66,7 @@ class Dataset:
     def __init__(self, name):
         self.name = name
         self.label = _label_of(name)
-        self.docs = list(db[name].find({}, {"_id": 0}).limit(profiling.SCAN_LIMIT))
+        self.docs = profiling.scan(name)
         self.roles = profiling.field_roles(name, self.docs)
         self.company = bool(self.roles["name"])
         self.units = profiling.accounts(name, self.roles, self.docs) if self.company else self.docs

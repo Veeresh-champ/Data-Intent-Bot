@@ -18,6 +18,8 @@ openpyxl==3.1.5
 
 # MCP server for agent-to-agent connections (mcp_server/, Admin -> Agent connections)
 mcp==1.30.0
+# MCP UI resources (ui:// interactive views) in tool results, official SDK
+mcp-ui-server==1.0.0
 
 # Optional: Graphiti + Neo4j context (GRAPHITI_ENABLED=true)
 # graphiti-core==0.30.2

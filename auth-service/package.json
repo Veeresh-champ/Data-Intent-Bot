@@ -1,0 +1,21 @@
+{
+  "name": "intent-bot-auth",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Better Auth service for Intent Bot (Queryable Chatbot): sign-in, sessions, roles, invite and reset links.",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "node --watch src/server.js",
+    "invite-admin": "node scripts/invite-admin.js",
+    "test": "node --test --test-concurrency=1 test/*.test.js"
+  },
+  "dependencies": {
+    "@better-auth/mongo-adapter": "1.7.29",
+    "better-auth": "1.7.29",
+    "mongodb": "7.1.1"
+  }
+}

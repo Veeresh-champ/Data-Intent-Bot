@@ -18,30 +18,25 @@ import httpx
 from backend.config import openrouter_routing, settings
 
 PERSONAS = [
-    {"id": "payroll-sales-india",
-     "person": "Head of Sales at a payroll SaaS company. Sells to mid-size and large companies in India "
-               "and wants a target list of accounts that run payroll on a competitor or have no payroll tool.",
-     "goal": "Build this quarter's target account list."},
-    {"id": "hr-tech-analyst",
-     "person": "Market analyst at an HR-tech investment fund comparing HR technology spend by industry "
-               "and deployment type (SaaS vs on-premise vs hybrid).",
-     "goal": "Find which segments spend the most and where on-premise is still common."},
-    {"id": "eor-expansion-us",
-     "person": "Partnerships lead at an Employer-of-Record (global employment) provider looking for "
-               "US and European companies that hire across countries.",
-     "goal": "Find accounts with international hiring signals and how big they are."},
-    {"id": "ecommerce-ops",
-     "person": "Operations manager at an online retailer who wants to know which product categories "
-               "and customer regions drive revenue.",
-     "goal": "Decide where to focus next quarter's marketing budget."},
-    {"id": "hr-director-attrition",
-     "person": "HR director worried about employee attrition, wants to know which departments, roles "
-               "and overtime patterns are linked with people leaving.",
-     "goal": "Pick two retention actions with the biggest likely impact."},
-    {"id": "fintech-licensed",
-     "person": "Compliance consultant who advises fintech startups and wants a list of licensed "
-               "financial services companies by country.",
-     "goal": "Find licensed fintech companies to partner with."},
+    {"id": "sales-lead",
+     "person": "Head of Sales who wants a prioritised list of accounts or customers worth contacting, "
+               "based on the datasets uploaded to this workspace.",
+     "goal": "Build this quarter's target list with the evidence behind each pick."},
+    {"id": "market-analyst",
+     "person": "Market analyst comparing segments (category, region, size or type) across the uploaded data.",
+     "goal": "Find which segments are largest, fastest growing or most unusual."},
+    {"id": "finance-controller",
+     "person": "Finance controller checking totals, averages and outliers in the uploaded numbers.",
+     "goal": "Spot the three figures that most need a closer look."},
+    {"id": "operations-manager",
+     "person": "Operations manager who wants to know what drives volume or revenue in the uploaded data.",
+     "goal": "Decide where to focus next quarter's effort."},
+    {"id": "people-lead",
+     "person": "People/HR lead looking for patterns by team, role or tenure in any people data that was uploaded.",
+     "goal": "Pick two actions with the biggest likely impact."},
+    {"id": "executive-briefing",
+     "person": "Executive who needs a short, factual briefing on what the uploaded data says.",
+     "goal": "Get the five most important facts, each with its numbers."},
 ]
 
 AGENT_SYSTEM = """You are a personal AI agent working for this person:

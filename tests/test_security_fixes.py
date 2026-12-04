@@ -61,11 +61,15 @@ def test_analyst_cannot_make_themselves_admin(logged_in):
     assert users.find_one({"username": "tester"}).get("role", "analyst") == "analyst"
 
 
-@pytest.mark.parametrize("path", [
-    "/api/admin/agents", "/api/admin/integrations", "/api/catalog", "/api/projects",
-])
+@pytest.mark.parametrize("path", ["/api/catalog", "/api/projects"])
 def test_workspace_pages_are_open_to_members(logged_in, path):
     assert logged_in.get(path).status_code == 200
+
+
+@pytest.mark.parametrize("path", ["/api/admin/agents", "/api/admin/integrations"])
+def test_agent_map_is_for_managers(logged_in, path):
+    # Hardening: the agent map lists datasets, so it needs a manager or admin.
+    assert logged_in.get(path).status_code == 403
 
 
 @pytest.mark.parametrize("path", [

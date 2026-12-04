@@ -23,6 +23,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 from pymongo.errors import DuplicateKeyError
 
+from backend import better_auth
 from backend.config import settings
 from backend.db import db
 
@@ -36,6 +37,9 @@ security_log = db["security_log"]
 SECURITY_LOG_DAYS = 90
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
+# Provider-neutral endpoints the frontend uses in both modes (in better_auth
+# mode the frontend proxies /api/auth/* to the auth service, not here).
+session_router = APIRouter(prefix="/api/session", tags=["auth"])
 
 
 def ensure_indexes():
@@ -269,10 +273,16 @@ def _unauthenticated():
     )
 
 
+def _browser_user(request):
+    if better_auth.enabled():
+        return better_auth.resolve(request, users)
+    return resolve_session(request.cookies.get(settings.session_cookie_name))
+
+
 def require_session_user(request: Request):
     """Browser session only: account changes cannot be made with an API key."""
 
-    user = resolve_session(request.cookies.get(settings.session_cookie_name))
+    user = _browser_user(request)
     if user is None:
         raise _unauthenticated()
     return user
@@ -285,7 +295,7 @@ def require_user(request: Request):
     scripts using a personal API key.
     """
 
-    user = resolve_session(request.cookies.get(settings.session_cookie_name))
+    user = _browser_user(request)
     if user is None:
         scheme, _, credentials = request.headers.get("authorization", "").partition(" ")
         if scheme.lower() == "bearer":
@@ -316,8 +326,16 @@ class LoginRequest(BaseModel):
     password: str = Field(min_length=1, max_length=200)
 
 
+def _local_only():
+    """The built-in login is switched off when Better Auth handles accounts."""
+
+    if better_auth.enabled():
+        raise HTTPException(status_code=404, detail={"code": "not_found", "message": "Not found."})
+
+
 @router.post("/login")
 def login(payload: LoginRequest, request: Request, response: Response):
+    _local_only()
     username = payload.username.strip().lower()
     key = _attempt_key(username, request)
     account_key = _account_key(username)
@@ -393,11 +411,13 @@ class SignupRequest(BaseModel):
 def auth_config():
     """Public: tells the login page whether to offer "Create account"."""
 
-    return {"signup_enabled": settings.allow_signup}
+    return {"signup_enabled": settings.allow_signup and not better_auth.enabled(),
+            "provider": better_auth.provider()}
 
 
 @router.post("/signup", status_code=201)
 def signup(payload: SignupRequest, request: Request, response: Response):
+    _local_only()
     if not settings.allow_signup:
         raise HTTPException(
             status_code=403,
@@ -444,6 +464,7 @@ def signup(payload: SignupRequest, request: Request, response: Response):
 
 @router.post("/logout")
 def logout(request: Request, response: Response):
+    _local_only()
     token = request.cookies.get(settings.session_cookie_name)
     if token:
         sessions.delete_one({"token_hash": _token_hash(token)})
@@ -453,4 +474,19 @@ def logout(request: Request, response: Response):
 
 @router.get("/me")
 def me(user=Depends(require_session_user)):
+    return {"user": user}
+
+
+@session_router.get("/config")
+def session_config():
+    """Public: which sign-in the login page should show."""
+
+    return {
+        "provider": "better_auth" if better_auth.enabled() else "local",
+        "signup_enabled": settings.allow_signup and not better_auth.enabled(),
+    }
+
+
+@session_router.get("")
+def current_session(user=Depends(require_session_user)):
     return {"user": user}

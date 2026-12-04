@@ -209,7 +209,7 @@ class Context:
         self.records = []
         presence = {}
         for name in self.collections:
-            docs = list(db[name].find({}, {"_id": 0}).limit(profiling.SCAN_LIMIT))
+            docs = profiling.scan(name)
             roles = profiling.field_roles(name, docs)
             if not roles["name"]:
                 continue  # not company-level data (orders, products, employees): no accounts to suggest
@@ -602,11 +602,29 @@ def match(request: MatchRequest, collections=None):
 # Chat helpers
 # --------------------------------------------------
 
-_INTENT = re.compile(r"(opportunit|use[- ]?case|who should (we|i) (target|sell|pitch|call)|what should (we|i) do next|"
-                     r"next best action|campaign|upsell|cross[- ]sell|pitch|prospect|lead list|ideal customer|"
-                     # Bare "renewal"/"payroll" are column words ("renewal date"), not intents.
-                     r"\bicp\b|pre[- ]?renewal|renewal (opportunit|campaign|play|risk)|"
-                     r"payroll (opportunit|prospect|lead)|whitespace|white space)", re.I)
+# Only clear "find me opportunities / who should we go after" requests are
+# diverted to the opportunity engine. Ordinary data questions that merely
+# mention a column word ("campaign", "pitch", "prospect", "renewal date",
+# "use_case") go through the normal query flow.
+_INTENT = re.compile(
+    r"\b(find|show|list|what|which|any|identify|spot|surface|suggest|recommend|give me|where are)\b"
+    r"[\w\s,'-]{0,40}?\b(business |sales |growth |revenue |upsell |cross[- ]sell )?opportunit(y|ies)\b"
+    r"(?!\s+(stage|id|name|amount|value|owner|status|type|date|size|count|score)\b)|"
+    r"\bopportunit(y|ies)\b[\w\s'-]{0,20}?\b(in|from|for|with)\b[\w\s'-]{0,20}?\b(data|datasets?|accounts|customers)\b|"
+    r"\b(what|which|find|show|list|suggest)\b[\w\s'-]{0,20}?\buse[- ]cases?\b|"
+    r"\bwho (should|could|can) (we|i) (target|sell to|pitch|call|contact|approach|upsell|cross[- ]sell)\b|"
+    r"\bwho to (target|pitch|call|contact|approach)\b|"
+    r"\bwhat should (we|i) (do|focus on|sell) next\b|\bnext best actions?\b|"
+    r"\bbest (prospects|leads|targets|accounts to (target|pitch|call|approach))\b|"
+    r"\b(find|identify|suggest|recommend|build|give me)\b[\w\s'-]{0,25}?\b(prospects|a lead list|leads|target accounts)\b"
+    r"[\w\s'-]{0,10}?\b(for|to|in)\b|"
+    r"\b(upsell|cross[- ]sell) (opportunit|targets|candidates|prospects)|"
+    r"\bideal customer profile\b|\bicp\b|"
+    # Bare "renewal"/"payroll" are column words ("renewal date"), not intents.
+    r"\bpre[- ]?renewal (campaign|play|outreach|opportunit)|\brenewal (opportunit|campaign|play|risk)|"
+    r"\bpayroll (opportunit|prospect|lead)|\bwhite[- ]?space (analysis|opportunit|accounts)",
+    re.I,
+)
 
 
 def is_opportunity_question(text):

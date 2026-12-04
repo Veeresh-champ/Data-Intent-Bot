@@ -1,0 +1,242 @@
+/* =========================================================
+   Sign-in, invite and password-link pages
+   Centered single-card layout (no side panel). Uses the app's theme tokens,
+   so light and dark mode follow the rest of the product.
+   ========================================================= */
+
+.qc-app.auth-pro {
+  position: relative;
+  display: flex;
+  min-height: 100dvh;
+  align-items: center;
+  justify-content: center;
+  overflow-y: auto;
+  padding: 48px 16px;
+  background:
+    radial-gradient(1200px 600px at 50% -10%, color-mix(in srgb, var(--qc-accent) 9%, transparent), transparent 70%),
+    var(--qc-bg);
+}
+
+.auth-pro__theme {
+  position: absolute;
+  top: 18px;
+  right: 18px;
+}
+
+.auth-pro__column {
+  display: flex;
+  width: 100%;
+  max-width: 420px;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 22px;
+}
+
+.auth-pro__brand {
+  display: inline-flex;
+  align-items: center;
+  align-self: center;
+  gap: 10px;
+  color: var(--qc-ink);
+  font-size: 18px;
+  font-weight: 750;
+  letter-spacing: -0.01em;
+  text-decoration: none;
+}
+
+.auth-pro__brand img { border-radius: 10px; }
+
+.auth-pro__card {
+  padding: 34px 32px 26px;
+  border: 1px solid var(--qc-line-strong);
+  border-radius: 16px;
+  background: var(--qc-panel-solid, var(--qc-panel));
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--qc-ink) 6%, transparent),
+    0 12px 32px -12px color-mix(in srgb, var(--qc-ink) 18%, transparent);
+  animation: qc-rise 320ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.auth-pro__title {
+  color: var(--qc-ink);
+  font-size: 24px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  line-height: 1.2;
+}
+
+.auth-pro__subtitle {
+  margin-top: 6px;
+  color: var(--qc-ink-2);
+  font-size: 14.5px;
+}
+
+.auth-pro__card .auth-tabs { margin-top: 22px; }
+
+.auth-pro__alert {
+  margin-top: 18px;
+  padding: 10px 12px;
+  border: 1px solid var(--qc-line);
+  border-radius: 10px;
+  background: var(--qc-panel-raised);
+  color: var(--qc-ink-2);
+  font-size: 13.5px;
+  line-height: 1.45;
+}
+
+.auth-pro__alert--warn {
+  border-color: color-mix(in srgb, #d97706 45%, transparent);
+  background: color-mix(in srgb, #d97706 10%, transparent);
+  color: var(--qc-ink);
+}
+
+.auth-pro__alert--error {
+  border-color: color-mix(in srgb, var(--qc-danger) 45%, transparent);
+  background: color-mix(in srgb, var(--qc-danger) 9%, transparent);
+  color: var(--qc-ink);
+}
+
+.auth-pro__sso {
+  display: grid;
+  gap: 10px;
+  margin-top: 22px;
+}
+
+.auth-pro__sso-button {
+  display: inline-flex;
+  min-height: 44px;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  border: 1px solid var(--qc-line-strong);
+  border-radius: 10px;
+  background: var(--qc-field, var(--qc-panel-raised));
+  color: var(--qc-ink);
+  font-size: 14.5px;
+  font-weight: 600;
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+
+.auth-pro__sso-button:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--qc-ink) 30%, transparent);
+  background: var(--qc-panel-raised);
+}
+
+.auth-pro__sso-button:disabled { cursor: progress; opacity: 0.7; }
+
+.auth-pro__divider {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 20px 0 2px;
+  color: var(--qc-ink-3);
+  font-size: 12.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+
+.auth-pro__divider::before,
+.auth-pro__divider::after {
+  height: 1px;
+  flex: 1;
+  background: var(--qc-line);
+  content: "";
+}
+
+.auth-pro__form {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  margin-top: 20px;
+}
+
+.auth-pro .auth-input {
+  min-height: 44px;
+  border-radius: 10px;
+  font-size: 15px;
+}
+
+.auth-label-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.auth-pro__hint-link {
+  color: var(--qc-accent);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.auth-pro__hint-link:hover { text-decoration: underline; }
+
+.auth-pro__submit {
+  display: inline-flex;
+  min-height: 46px;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 4px;
+  border-radius: 10px;
+  background: var(--qc-accent);
+  color: var(--qc-on-accent, #fff);
+  font-size: 15px;
+  font-weight: 650;
+  text-decoration: none;
+  transition: background-color 140ms ease, transform 140ms ease;
+}
+
+.auth-pro__submit:hover:not(:disabled) { background: var(--qc-accent-hover, var(--qc-accent)); }
+.auth-pro__submit:active:not(:disabled) { transform: translateY(1px); }
+.auth-pro__submit:focus-visible,
+.auth-pro__sso-button:focus-visible,
+.auth-pro__hint-link:focus-visible {
+  outline: 2px solid var(--qc-focus, var(--qc-accent));
+  outline-offset: 2px;
+}
+
+.auth-pro__submit:disabled {
+  background: color-mix(in srgb, var(--qc-ink) 10%, transparent);
+  color: var(--qc-ink-3);
+  cursor: not-allowed;
+}
+
+.auth-pro__help {
+  margin-top: 20px;
+  color: var(--qc-ink-2);
+  font-size: 13.5px;
+  line-height: 1.5;
+  text-align: center;
+}
+
+.auth-pro__help button,
+.auth-pro__help a {
+  color: var(--qc-accent);
+  font-weight: 600;
+}
+
+.auth-pro__footer {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  color: var(--qc-ink-3);
+  font-size: 12px;
+  text-align: center;
+}
+
+.auth-pro__meta {
+  margin-top: 18px;
+  color: var(--qc-ink-2);
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+@media (max-width: 480px) {
+  .qc-app.auth-pro { align-items: flex-start; padding-top: 64px; }
+  .auth-pro__card { padding: 26px 20px 22px; border-radius: 14px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .auth-pro__card { animation: none; }
+}

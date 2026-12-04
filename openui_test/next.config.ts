@@ -4,6 +4,10 @@ import type { NextConfig } from "next";
 // forwarded to the FastAPI backend, which owns authentication, routing,
 // MongoDB access and all API keys.
 const BACKEND_URL = process.env.BACKEND_URL ?? "http://127.0.0.1:8000";
+// Better Auth service (auth-service/). When set, /api/auth/* (sign-in,
+// sign-out, invite and password links) goes there instead of the backend,
+// on the same origin so its session cookie is first-party.
+const AUTH_URL = process.env.AUTH_URL?.replace(/\/+$/, "");
 const isDev = process.env.NODE_ENV !== "production";
 
 // Content-Security-Policy. Everything is served from this origin (API calls
@@ -29,7 +33,7 @@ const CSP = [
 ].join("; ");
 
 const nextConfig: NextConfig = {
-  allowedDevOrigins: ["127.0.0.1"],
+  allowedDevOrigins: ["127.0.0.1", "*.trycloudflare.com"],
   // Next 16.3 + Vercel's adapter skips next-server.js.nft.json when standalone
   // is on; Vercel ignores standalone anyway. Keep it for Docker / self-host.
   ...(process.env.VERCEL ? {} : { output: "standalone" as const }),
@@ -47,6 +51,8 @@ const nextConfig: NextConfig = {
   },
   async rewrites() {
     return [
+      // Must come before the catch-all /api rule: the first match wins.
+      ...(AUTH_URL ? [{ source: "/api/auth/:path*", destination: `${AUTH_URL}/api/auth/:path*` }] : []),
       { source: "/api/:path*", destination: `${BACKEND_URL}/api/:path*` },
       // A2A discovery and endpoint, so outside agents can use the public web address.
       { source: "/.well-known/agent-card.json", destination: `${BACKEND_URL}/.well-known/agent-card.json` },

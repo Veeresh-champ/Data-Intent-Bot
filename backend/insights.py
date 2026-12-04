@@ -11,8 +11,9 @@ import re
 import statistics
 
 from backend.config import SEPARATE_DATASET_COLLECTIONS, settings
-from backend.db import db
+from backend.db import read_db
 from backend.geo import build_geo_payload, lookup
+from backend.guardrails import is_pii_field, redact_pii
 from backend.schema_discovery import get_schema
 
 MAX_TIME_MS = settings.mongo_max_time_ms
@@ -170,7 +171,8 @@ def result_insights(rows):
 # ---------------------------------------------------------------- dashboard
 
 def _agg(collection, pipeline):
-    return list(db[collection].aggregate(pipeline, maxTimeMS=MAX_TIME_MS))
+    # Read-only connection and time limit; rows are masked like any result.
+    return redact_pii(list(read_db[collection].aggregate(pipeline, maxTimeMS=MAX_TIME_MS)))
 
 
 def _group(collection, by, value=None, op="$sum", limit=12, sort_by_label=False):
@@ -204,7 +206,7 @@ def overview():
 
     counts = []
     for name in sorted(schema):
-        counts.append({"id": f"count:{name}", "label": _pretty(name), "value": db[name].estimated_document_count(),
+        counts.append({"id": f"count:{name}", "label": _pretty(name), "value": read_db[name].estimated_document_count(maxTimeMS=MAX_TIME_MS),
                      "format": "number", "hint": "documents"})
 
     if _has(schema, "span_companies", "annual_hr_tech_spend_usd"):
@@ -288,6 +290,8 @@ def geo_datasets(schema=None):
     for collection, fields in sorted(schema.items()):
         place_field = None
         for field, info in fields.items():
+            if is_pii_field(field):  # an address column is a place too, but personal data
+                continue
             samples = info.get("sample_values") or []
             if any(lookup(s) for s in samples if isinstance(s, str)):
                 place_field = field
@@ -296,16 +300,21 @@ def geo_datasets(schema=None):
         if not place_field:
             continue
         numeric = [f for f, info in fields.items()
-                   if info.get("type") in {"int", "float", "Int64", "Decimal128"} and not _SKIP_METRIC.search(f)]
+                   if info.get("type") in {"int", "float", "Int64", "Decimal128"} and not _SKIP_METRIC.search(f)
+                   and not is_pii_field(f)]
         datasets.append({"collection": collection, "place_field": place_field, "numeric_fields": numeric})
     return datasets
 
 
 def geo_explore(collection, place_field, value_field=None, op="count", schema=None):
     schema = schema or get_schema()
-    if collection not in schema or place_field not in schema[collection]:
+    if collection not in schema or place_field not in schema[collection] or not _FIELD.match(str(place_field)):
         raise ValueError("Unknown collection or field.")
-    if value_field and (value_field not in schema[collection] or not _FIELD.match(value_field)):
+    # Grouping by a personal-data column would list its values on the map.
+    if is_pii_field(place_field):
+        raise ValueError("That field holds personal data and cannot be mapped.")
+    if value_field and (value_field not in schema[collection] or not _FIELD.match(value_field)
+                        or is_pii_field(value_field)):
         raise ValueError("Unknown value field.")
     if op not in {"count", "sum", "avg"}:
         raise ValueError("op must be count, sum or avg.")

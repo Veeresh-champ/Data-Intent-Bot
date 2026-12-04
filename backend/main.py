@@ -16,7 +16,7 @@ from backend import a2a, account, admin, agent_api, agent_playground, agents, ar
 from backend.admin import require_admin
 from backend.auth import require_user
 from backend.chat_service import ChatRun, model_options, with_heartbeat
-from backend.config import settings
+from backend.config import production_problems, settings
 from backend.db import db, ping, project_scope
 from backend.guardrails import GuardrailViolation, check_question
 from backend import analytics, dashboard, hr_analytics, insights, project_lab
@@ -31,6 +31,10 @@ from backend.openui_validator import validate as validate_openui
 
 @asynccontextmanager
 async def lifespan(app):
+    problems = production_problems()
+    if problems:
+        # Fail fast: a misconfigured production server must not start serving.
+        raise RuntimeError("Unsafe production settings: " + " ".join(problems))
     startup()
     monitor_task = asyncio.create_task(monitors.background_loop())
     yield
@@ -53,6 +57,7 @@ app.mount(
 )
 
 app.include_router(auth.router)
+app.include_router(auth.session_router)
 app.include_router(threads.router)
 app.include_router(account.router)
 app.include_router(feedback.router)
@@ -91,7 +96,9 @@ def startup():
         agent_api.ensure_indexes()
         monitors.ensure_indexes()
         saved_questions.ensure_indexes()
-        created = projects.bootstrap_defaults()
+        # Demo projects for the bundled sample datasets: off unless asked for,
+        # so a fresh deployment starts with an empty library.
+        created = projects.bootstrap_defaults() if settings.seed_sample_projects else 0
         if created:
             logger.info("Created %s default project(s) for the sample data", created)
     except Exception as error:  # MongoDB down: the API still starts
@@ -125,9 +132,17 @@ def _allowed_origins():
 
 @app.middleware("http")
 async def reject_cross_site_writes(request: Request, call_next):
-    """CSRF protection: state-changing API calls must come from the app."""
+    """CSRF protection: state-changing calls must come from the app.
 
-    if request.method in {"POST", "PUT", "PATCH", "DELETE"} and request.url.path.startswith("/api/"):
+    Covers the JSON API (``/api/...``) and the root-level ``/ask`` and
+    ``/a2a`` endpoints, which also accept the session cookie. Calls with no
+    Origin header (scripts, other agents using an API key) are not browser
+    cross-site requests and pass.
+    """
+
+    path = request.url.path
+    protected = path.startswith(("/api/", "/ask/", "/a2a/")) or path in {"/ask", "/a2a"}
+    if request.method in {"POST", "PUT", "PATCH", "DELETE"} and protected:
         origin = request.headers.get("origin")
         if origin and origin.rstrip("/") not in _allowed_origins():
             return JSONResponse(
@@ -493,16 +508,6 @@ class QuestionRequest(BaseModel):
     project: str | None = None
 
 
-def log_jev_result(question, jev_future, started_at):
-    """Log Jev's result when the background request finishes."""
-    elapsed = time.perf_counter() - started_at
-    try:
-        result = jev_future.result()
-        logger.info("/ask jev finished in %.2fs: %s", elapsed, result)
-    except Exception as error:  # noqa: BLE001
-        logger.warning("/ask jev failed after %.2fs: %s", elapsed, type(error).__name__)
-
-
 @app.post("/ask")
 @app.post("/api/ask")  # same endpoint, reachable through the frontend's /api proxy
 async def ask_question(request: QuestionRequest, user=Depends(require_user)):
@@ -522,12 +527,6 @@ async def ask_question(request: QuestionRequest, user=Depends(require_user)):
 
     loop = asyncio.get_running_loop()
     allowed = await asyncio.to_thread(projects.allowed_collections, user, request.project)
-
-    # Start Jev in the background and log it when it finishes, without
-    # delaying the answer.
-    jev_started = time.perf_counter()
-    jev_future = executor.submit(route_question, question)
-    jev_future.add_done_callback(lambda future: log_jev_result(question, future, jev_started))
 
     try:
         # run_in_executor does not carry context variables: run inside a copied context.

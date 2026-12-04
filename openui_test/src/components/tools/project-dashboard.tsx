@@ -127,7 +127,7 @@ export function InsightsPage() {
       }
     >
       <Dashboard />
-      {/* The original overview (SPAN and IBM HR), kept below the new charts. */}
+      {/* The original built-in overview; renders nothing unless its dataset is present. */}
       <ClassicInsightsPage embedded />
     </ToolPage>
   );

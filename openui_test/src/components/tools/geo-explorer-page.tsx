@@ -17,7 +17,7 @@ export function GeoExplorerPage() {
   const [measure, setMeasure] = useState("count");
 
   const list = datasets.data?.datasets ?? [];
-  const dataset = list.find((d) => d.collection === collection) ?? list.find((d) => d.collection === "span_companies") ?? list[0];
+  const dataset = list.find((d) => d.collection === collection) ?? list[0];
   const [op, field] = measure === "count" ? ["count", ""] : measure.split(":");
   const validField = !field || dataset?.numeric_fields.includes(field);
 
@@ -47,7 +47,7 @@ export function GeoExplorerPage() {
     >
       <LoadState loading={datasets.loading} error={datasets.error} onRetry={datasets.reload} />
       {list.length === 0 && !datasets.loading && !datasets.error && (
-        <div className="qc-state">No collection with a country or city field was found.</div>
+        <div className="qc-state">No dataset with a country or city field yet. Upload one with a location column to map it here.</div>
       )}
       {dataset && (
         <>

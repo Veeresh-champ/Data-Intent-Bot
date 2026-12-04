@@ -1,10 +1,15 @@
 
 import copy
+import logging
 import threading
 import time
 
+from backend.config import settings
 from backend.db import business_collection_names, read_db as db
 from backend.guardrails import redact_pii
+from pymongo.errors import ExecutionTimeout
+
+logger = logging.getLogger(__name__)
 
 SAMPLE_LIMIT = 1000
 
@@ -58,10 +63,18 @@ def _discover_schema():
 
         documents = collection.find(
             {},
-            {"_id": 0}
+            {"_id": 0},
+            max_time_ms=settings.mongo_max_time_ms,
         ).limit(SAMPLE_LIMIT)
 
-        for document in documents:
+        try:
+            sampled = list(documents)
+        except ExecutionTimeout:
+            # A slow collection is left out instead of failing the whole schema.
+            logger.warning("schema sampling of %s hit the time limit", collection_name)
+            sampled = []
+
+        for document in sampled:
             for field, value in document.items():
                 if field not in fields:
                     fields[field] = {

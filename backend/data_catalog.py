@@ -2,8 +2,9 @@
 
 Any signed-in user drops an ``.xlsx`` or ``.csv`` file, sees a preview of
 the detected columns and types, and imports it as a new MongoDB collection.
-Uploads by non-admins are **private** by default (owner and admins only)
-and can be shared with everyone by their owner; only the owner or an admin
+Every upload is **private** by default (owner and admins only), whoever
+uploads it, administrators included; sharing with everyone is an explicit
+choice (``visibility`` field, on upload or later); only the owner or an admin
 may replace, append to, edit or delete a dataset, and only admins put
 datasets into projects. The chatbot picks it up on the next question: schema
 discovery is cleared after every import, and uploaded collections are always
@@ -24,6 +25,11 @@ numeric twin ``<column>_num`` holding the **lower bound** that is actually
 written; values without a number, or money without a unit, stay empty
 rather than being guessed. Yes/No columns with notes ("Yes (Dine-in)") get
 a boolean twin ``<column>_flag``. The original text is always kept.
+
+Deleting a dataset also removes what pointed at it (cell edits, monitors,
+version history, project membership, catalog tags) and clears the caches.
+A name that is taken by a dataset the uploader cannot see is reported as
+"not available", never as "belongs to another user".
 
 Every import, edit and delete is written to the admin audit log. Only
 collections created by an upload can be replaced or deleted from here; the
@@ -65,6 +71,8 @@ NAME_PATTERN = re.compile(r"^[a-z][a-z0-9_]{1,47}$")
 ALLOWED_SUFFIXES = (".csv", ".tsv", ".txt", ".xlsx", ".xlsm", ".json", ".jsonl", ".ndjson")
 TEMPORARY_HOURS = 24  # "Use without saving" uploads are dropped after this
 VISIBILITIES = ("private", "everyone")
+DEFAULT_VISIBILITY = "private"  # for every uploader, administrators included
+NAME_UNAVAILABLE = "That dataset name is not available. Pick another name."
 MAX_USER_DATASETS = int(os.getenv("MAX_USER_DATASETS", "25"))  # per non-admin user
 
 TRUE_WORDS = {"true", "yes", "y"}
@@ -87,16 +95,42 @@ def purge_expired(now=None):
     now = now or datetime.now(timezone.utc)
     gone = []
     for doc in datasets.find({"temporary": True, "expires_at": {"$lte": now}}, {"name": 1}):
-        db[doc["name"]].drop()
-        datasets.delete_one({"name": doc["name"]})
-        versions.delete_many({"name": doc["name"]})
-        project_store.projects.update_many({}, {"$pull": {"datasets": doc["name"]}})
-        project_store.catalog_meta.delete_one({"_id": doc["name"]})
+        _remove_dataset(doc["name"], invalidate=False)
         gone.append(doc["name"])
     if gone:
-        invalidate_project_cache()
-        clear_schema_cache()
+        invalidate_caches()
     return gone
+
+
+def invalidate_caches():
+    """Forget everything derived from the set of datasets (after an import or delete)."""
+
+    invalidate_project_cache()
+    clear_schema_cache()
+    try:  # local imports: both modules import this one
+        from backend import analytics, chat_service
+
+        chat_service._QUERY_CACHE.clear()
+        analytics._LAB_CACHE.update(at=0.0, value=None, scope=None)
+    except Exception:  # noqa: BLE001 - caches expire on their own anyway
+        pass
+
+
+def _remove_dataset(name, invalidate=True):
+    """Drop an uploaded dataset and every record that refers to it."""
+
+    db[name].drop()
+    db[f"{name}__staging"].drop()
+    datasets.delete_one({"name": name})
+    versions.delete_many({"name": name})
+    project_store.projects.update_many({}, {"$pull": {"datasets": name}})
+    project_store.catalog_meta.delete_one({"_id": name})
+    # Orphans: cell-edit history (explorer) and monitors (alerts) on this dataset.
+    # Saved questions (app_saved_questions) store only question text, no dataset.
+    db["app_dataset_edits"].delete_many({"dataset": name})
+    db["app_monitors"].delete_many({"collection": name})
+    if invalidate:
+        invalidate_caches()
 
 
 def _bad(code, message, status=400):
@@ -674,15 +708,26 @@ def can_manage(user, dataset_doc):
     return user.get("role") == "admin" or (dataset_doc or {}).get("uploaded_by") == user.get("username")
 
 
-def _check_name(name, mode):
+def _can_see(actor, doc):
+    """May ``actor`` know this upload exists? (owner, admin, shared, or via a project)."""
+
+    if actor is None or _visible_to(actor, doc):
+        return True
+    return doc["name"] in project_store.allowed_collections(actor)
+
+
+def _check_name(name, mode, actor=None):
     if not NAME_PATTERN.match(name or ""):
         raise _bad("bad_name", "Use 2-48 lowercase letters, digits or _, starting with a letter.")
-    if name in INTERNAL_COLLECTIONS or name.startswith(("app_", "system")):
+    if name in INTERNAL_COLLECTIONS or name.startswith(("app_", "system")) or name.endswith("__staging"):
         raise _bad("bad_name", "That name is reserved by the application.")
     exists = name in db.list_collection_names()
-    uploaded = datasets.find_one({"name": name}) is not None
+    uploaded = datasets.find_one({"name": name})
     if exists and not uploaded:
         raise _bad("name_taken", f"'{name}' is a built-in collection and cannot be replaced. Pick another name.", 409)
+    if uploaded and not _can_see(actor, uploaded):
+        # Someone else's private dataset: do not reveal that it exists.
+        raise _bad("name_unavailable", NAME_UNAVAILABLE, 409)
     if uploaded and mode == "create":
         raise _bad("name_taken", f"A dataset called '{name}' already exists. Choose Replace or Append.", 409)
     return exists
@@ -705,12 +750,14 @@ async def preview(
 
     parsed = parse_upload(file.filename, await _read(file), sheet or None)
     suggested = suggested_name(file.filename, parsed["sheet"], parsed["sheets"])
-    existing = datasets.find_one({"name": suggested}, {"_id": 0, "name": 1})
+    existing = datasets.find_one({"name": suggested}, {"_id": 0, "name": 1, "uploaded_by": 1, "visibility": 1})
+    taken = bool(existing) or suggested in db.list_collection_names()
     return {
         "filename": file.filename,
         "suggested_name": suggested,
         "suggested_tags": suggested_tags(parsed["sheet"], parsed["sheets"]),
-        "exists": bool(existing) or suggested in db.list_collection_names(),
+        # Another user's private dataset is not mentioned (the upload says "not available").
+        "exists": taken and (not existing or _can_see(admin, existing)),
         "rows": len(parsed["documents"]),
         "columns": parsed["columns"],
         "sheets": parsed["sheets"],
@@ -827,15 +874,17 @@ def import_file(filename, content, actor, name=None, label=None, description="",
             raise _bad("project_not_found", "The selected project does not exist.", 404)
     parsed = parse_upload(filename, content, sheet or None)
     name = (name or suggested_name(filename, parsed["sheet"], parsed["sheets"])).strip().lower()
-    _check_name(name, mode)
+    _check_name(name, mode, actor)
     existing = datasets.find_one({"name": name})
     if existing and not can_manage(actor, existing):
+        # Only reached for a dataset the actor can already see (shared or via a project).
         raise _bad("forbidden", f"'{name}' belongs to another user. Pick another name.", 403)
     if (not existing and not is_admin
             and datasets.count_documents({"uploaded_by": actor["username"]}) >= MAX_USER_DATASETS):
         raise _bad("quota", f"You can keep up to {MAX_USER_DATASETS} datasets. Delete one first.", 409)
     if visibility is None:
-        visibility = (existing or {}).get("visibility") or ("everyone" if is_admin else "private")
+        # Private by default for everyone; sharing is the uploader's explicit choice.
+        visibility = (existing or {}).get("visibility") or DEFAULT_VISIBILITY
     documents = parsed["documents"]
     if not documents:
         raise _bad("bad_file", "No rows with values were found.")
@@ -898,8 +947,7 @@ def import_file(filename, content, actor, name=None, label=None, description="",
     clean_tags = project_store._clean_tags(tags.split(",")) if tags else []
     if clean_tags:
         project_store.catalog_meta.update_one({"_id": name}, {"$set": {"tags": clean_tags}}, upsert=True)
-    clear_schema_cache()
-    invalidate_project_cache()
+    invalidate_caches()
     if target_project:
         project_store.assign(target_project["_id"], [name])
     versions.insert_one({
@@ -991,13 +1039,7 @@ def dataset_versions(name: str, user=Depends(require_member)):
 @router.delete("/{name}")
 def delete_dataset(name: str, admin=Depends(require_member)):
     doc = _uploaded(name, admin)
-    db[name].drop()
-    datasets.delete_one({"name": name})
-    versions.delete_many({"name": name})
-    project_store.projects.update_many({}, {"$pull": {"datasets": name}})
-    project_store.catalog_meta.delete_one({"_id": name})
-    invalidate_project_cache()
-    clear_schema_cache()
+    _remove_dataset(name)
     _audit(admin, "dataset.delete", name, {"rows": doc.get("rows"), "filename": doc.get("filename")})
     return {"deleted": name}
 

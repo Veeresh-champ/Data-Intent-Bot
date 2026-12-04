@@ -23,7 +23,7 @@ export function IntegrationsPage() {
     `curl ${origin}/api/ask \\`,
     `  -H "Authorization: Bearer qc-..." \\`,
     `  -H "Content-Type: application/json" \\`,
-    `  -d '{"question": "How many companies are in India?"}'`,
+    `  -d '{"question": "Which datasets are available?"}'`,
   ].join("\n");
 
   return (

@@ -9,8 +9,9 @@ import { authFetch, errorMessage } from "@/lib/api";
 type Suggestions = { groups: { dataset: string; label: string; questions: string[] }[] };
 type Saved = { questions: { id: string; question: string; title: string; mine: boolean; shared: boolean }[] };
 
-// Curated examples for the sample datasets; each group is shown only when the
-// datasets it is about are available to the user (`needs`).
+// Curated examples for the optional sample datasets; each group is shown only
+// when every dataset it is about is available to the user (`needs`), so a
+// fresh database shows none of them.
 const LIBRARY: { group: string; icon: React.ReactNode; needs: string[]; prompts: string[] }[] = [
   {
     group: "Geography",
@@ -133,6 +134,14 @@ export function PromptsPage() {
       <div className="qc-prompt-groups">
         <SavedQuestions needle={needle} onAsk={ask} />
         {suggestions.loading && <p className="qc-muted">Reading your datasets…</p>}
+        {suggestions.data && suggestions.data.groups.length === 0 && (
+          <section className="qc-prompt-group" aria-label="No datasets yet">
+            <h2 className="qc-section-title"><Database size={15} /> No datasets yet</h2>
+            <p className="qc-muted">
+              Upload a CSV or Excel file and questions built from its columns will appear here. Until then, you can save your own questions above.
+            </p>
+          </section>
+        )}
         {(suggestions.data?.groups ?? []).map((group) => {
           const prompts = group.questions.filter((p) => !needle || p.toLowerCase().includes(needle));
           if (!prompts.length) return null;
@@ -145,7 +154,7 @@ export function PromptsPage() {
             </section>
           );
         })}
-        {LIBRARY.filter((group) => group.needs.some((name) => available.has(name))).map((group) => {
+        {LIBRARY.filter((group) => group.needs.every((name) => available.has(name))).map((group) => {
           const prompts = group.prompts.filter((p) => !needle || p.toLowerCase().includes(needle));
           if (!prompts.length) return null;
           return (

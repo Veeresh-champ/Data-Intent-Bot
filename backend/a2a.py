@@ -8,7 +8,7 @@ How the three channels differ:
   (``list_datasets``, ``ask_data``, ``match_profile``) through
   ``mcp_server/``. The caller does the reasoning; we are a toolbox.
 * A2A, agent talks to our agent: another agent sends a *message* to our
-  agent ("find payroll prospects in India for my user") and our agent
+  agent ("find the best prospects for my user") and our agent
   decides how to handle it and returns a task with artifacts. We do the
   reasoning on our side; the two agents are peers.
 
@@ -29,6 +29,7 @@ The reply is a completed Task whose artifact carries the answer as text and
 the full structured result (query, rows, evidence) as data.
 """
 
+import logging
 import time
 import uuid
 from collections import OrderedDict
@@ -42,19 +43,22 @@ from backend.auth import require_user
 from backend.db import business_collection_names, project_scope
 
 router = APIRouter(tags=["a2a"])
+logger = logging.getLogger(__name__)
 
 PROTOCOL_VERSION = "0.3.0"
-_TASKS: "OrderedDict[str, dict]" = OrderedDict()  # recent tasks for tasks/get (per process)
+# Recent tasks for tasks/get (per process): task id -> {"owner": username, "task": task}.
+# A task is only ever returned to the user who created it.
+_TASKS: "OrderedDict[str, dict]" = OrderedDict()
 _MAX_TASKS = 500
 
 SKILLS = [
     {"id": "ask", "name": "Answer data questions",
-     "description": "Answers questions about company, HR-tech, e-commerce and HR datasets with a validated "
+     "description": "Answers questions about the datasets uploaded to this workspace with a validated "
                     "read-only query. Returns the answer, the query and the rows.",
      "tags": ["data", "analytics", "firmographics"],
-     "examples": ["How many companies use Deel in India?", "Average HR tech spend by deployment type"]},
+     "examples": ["What are the top 5 regions by revenue?", "How many records were added last month?"]},
     {"id": "find_opportunities", "name": "Find business opportunities",
-     "description": "Use cases the data supports (international payroll, renewals, cloud migration...) with "
+     "description": "Use cases the data supports (for example renewals, expansion or migration campaigns) with "
                     "field-level evidence and the top accounts.",
      "tags": ["sales", "opportunities"],
      "examples": ["What opportunities are in this data?"]},
@@ -62,7 +66,7 @@ SKILLS = [
      "description": "Ranks accounts against a profile (industries, countries, size/revenue bands, growth) "
                     "with a drop-out funnel. Send the profile in a data part.",
      "tags": ["icp", "prospecting"],
-     "examples": ['data: {"skill": "match_profile", "profile": {"countries": ["India"], "sizes": ["large"]}}']},
+     "examples": ['data: {"skill": "match_profile", "profile": {"countries": ["Germany"], "sizes": ["large"]}}']},
 ]
 
 
@@ -120,7 +124,7 @@ def _split(message):
     return " ".join(text).strip(), data
 
 
-def _task(message, context_id, state, text, data=None):
+def _task(message, context_id, state, text, data=None, owner=None):
     task_id = uuid.uuid4().hex
     reply = {"kind": "message", "role": "agent", "messageId": uuid.uuid4().hex, "taskId": task_id,
              "contextId": context_id, "parts": [{"kind": "text", "text": text}]}
@@ -138,7 +142,7 @@ def _task(message, context_id, state, text, data=None):
             "name": "result",
             "parts": [{"kind": "text", "text": text}, {"kind": "data", "data": data}],
         })
-    _TASKS[task_id] = task
+    _TASKS[task_id] = {"owner": owner, "task": task}
     while len(_TASKS) > _MAX_TASKS:
         _TASKS.popitem(last=False)
     return task
@@ -198,8 +202,11 @@ async def a2a_rpc(request: Request):
 
     params = rpc.get("params") or {}
     if rpc["method"] == "tasks/get":
-        task = _TASKS.get(str(params.get("id")))
-        return _rpc_result(rpc_id, task) if task else _rpc_error(rpc_id, -32001, "Task not found")
+        entry = _TASKS.get(str(params.get("id")))
+        # Another user's task answers exactly like a missing one (no existence leak).
+        if not entry or entry.get("owner") is None or entry["owner"] != user.get("username"):
+            return _rpc_error(rpc_id, -32001, "Task not found")
+        return _rpc_result(rpc_id, entry["task"])
     if rpc["method"] != "message/send":
         return _rpc_error(rpc_id, -32601, f"Method not found: {rpc['method']}")
 
@@ -220,5 +227,7 @@ async def a2a_rpc(request: Request):
         state = "rejected" if error.status_code in (400, 404, 409) else "failed"
         state, text, data = state, detail.get("message", "Request failed."), None
     except (ValidationError, ValueError) as error:
-        state, text, data = "rejected", f"Invalid request: {error}", None
-    return _rpc_result(rpc_id, _task(message, context_id, state, text, data))
+        # The exception text can echo internals (model fields, values); log it, reply generically.
+        logger.info("a2a request rejected: %s", error)
+        state, text, data = "rejected", "Invalid request: check the message parts and the skill parameters.", None
+    return _rpc_result(rpc_id, _task(message, context_id, state, text, data, owner=user.get("username")))

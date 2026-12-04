@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { CheckCircle2, CircleDashed, Loader2, Play, UserRound, XCircle } from "lucide-react";
 
+import { McpUiFrame, type UiResource } from "@/components/mcp-ui-frame";
 import { authFetch, errorMessage } from "@/lib/api";
 
 /** Live, runnable versions of each channel for the Agent connections page. */
@@ -195,11 +196,12 @@ export function ResultView({ data, onAsk }: { data: Json; onAsk?: (q: string) =>
 
 /* ----------------------------------------------------------------- shared form bits */
 
+// Generic questions that work against any uploaded dataset.
 const EXAMPLES = [
-  "Which fintech companies are licensed?",
-  "What is the average annual HR tech spend by deployment type?",
-  "Which departments have the highest attrition rate?",
-  "Which 5 countries have the most companies using Deel?",
+  "Which datasets are available, and what is in them?",
+  "Summarise the key numbers in my uploaded datasets",
+  "What are the biggest groups in my uploaded data, and how do they compare?",
+  "Which fields in my uploaded datasets have the most missing values?",
 ];
 
 function QuestionBox({ value, onChange, onRun, busy, label }: {
@@ -312,7 +314,7 @@ function ProfileFields({ countries, setCountries, sizes, setSizes }: {
     <div className="ac-profile">
       <label>
         <span>Countries (comma separated)</span>
-        <input className="ac-input" value={countries} onChange={(e) => setCountries(e.target.value)} placeholder="India, United States" />
+        <input className="ac-input" value={countries} onChange={(e) => setCountries(e.target.value)} placeholder="e.g. United States, Germany" />
       </label>
       <div>
         <span>Company size</span>
@@ -334,24 +336,27 @@ const list = (text: string) => text.split(",").map((s) => s.trim()).filter(Boole
 export function TryMCP({ onDone }: { onDone: () => void }) {
   const [tool, setTool] = useState("ask_data");
   const [question, setQuestion] = useState(EXAMPLES[1]);
-  const [countries, setCountries] = useState("India");
+  const [countries, setCountries] = useState("");
   const [sizes, setSizes] = useState<string[]>(["large", "enterprise"]);
   const [busy, setBusy] = useState(false);
   const [signals, setSignals] = useState<Signal[]>([]);
   const [result, setResult] = useState<Json | null>(null);
+  const [views, setViews] = useState<UiResource[]>([]);
 
-  async function run(q = question) {
+  async function run(q = question, chosenTool = tool) {
     setQuestion(q);
     setBusy(true);
     setResult(null);
+    setViews([]);
     setSignals([{ step: "connect", detail: "Opening an MCP session to our MCP server…", ok: null }]);
     const args: Json =
-      tool === "ask_data" ? { question: q } :
-      tool === "match_profile" ? { countries: list(countries), sizes, limit: 10 } : {};
+      chosenTool === "ask_data" ? { question: q } :
+      chosenTool === "match_profile" ? { countries: list(countries), sizes, limit: 10 } : {};
     try {
-      const body = await postJson("/api/agent/playground/mcp", { tool, arguments: args });
+      const body = await postJson("/api/agent/playground/mcp", { tool: chosenTool, arguments: args });
       setSignals((body.signals as Signal[]) ?? []);
       setResult((body.result as Json) ?? null);
+      setViews(Array.isArray(body.ui_resources) ? (body.ui_resources as UiResource[]) : []);
     } catch (err) {
       setSignals([{ step: "error", detail: err instanceof Error ? err.message : "Request failed.", ok: false }]);
     } finally {
@@ -379,7 +384,15 @@ export function TryMCP({ onDone }: { onDone: () => void }) {
         </>
       )}
       <Signals items={signals} />
-      {result && <ResultView data={result} onAsk={(q) => { setTool("ask_data"); void run(q); }} />}
+      {views.map((view) => (
+        <McpUiFrame
+          key={view.uri}
+          resource={view}
+          title={`Interactive result of ${tool}`}
+          onPrompt={(q) => { setTool("ask_data"); void run(q, "ask_data"); }}
+        />
+      ))}
+      {result && <ResultView data={result} onAsk={(q) => { setTool("ask_data"); void run(q, "ask_data"); }} />}
     </div>
   );
 }
@@ -389,7 +402,7 @@ export function TryMCP({ onDone }: { onDone: () => void }) {
 export function TryA2A({ onDone }: { onDone: () => void }) {
   const [skill, setSkill] = useState("ask");
   const [question, setQuestion] = useState(EXAMPLES[2]);
-  const [countries, setCountries] = useState("India");
+  const [countries, setCountries] = useState("");
   const [sizes, setSizes] = useState<string[]>(["large"]);
   const [busy, setBusy] = useState(false);
   const [signals, setSignals] = useState<Signal[]>([]);
@@ -479,13 +492,10 @@ type Run = {
   seconds?: number;
 };
 
-const TITLES: Record<string, string> = {
-  "payroll-sales-india": "Payroll SaaS sales head (India)",
-  "hr-tech-analyst": "HR-tech investment analyst",
-  "eor-expansion-us": "EOR partnerships lead",
-  "ecommerce-ops": "E-commerce operations manager",
-  "hr-director-attrition": "HR director (attrition)",
-  "fintech-licensed": "Fintech compliance consultant",
+/** A short label for a persona: the first clause of its description. */
+const personaTitle = (p: Persona) => {
+  const first = p.person.split(/[.,]/)[0].trim();
+  return first.length > 60 ? `${first.slice(0, 57)}…` : first || p.id;
 };
 
 export function PersonalAgent({ personas, ready, onDone }: { personas: Persona[]; ready: boolean; onDone: () => void }) {
@@ -527,14 +537,14 @@ export function PersonalAgent({ personas, ready, onDone }: { personas: Persona[]
         <label className="ac-field">
           <span>Who the personal agent works for</span>
           <select className="ac-select" value={choice} onChange={(e) => setChoice(e.target.value)}>
-            {personas.map((p) => <option key={p.id} value={p.id}>{TITLES[p.id] ?? p.id}</option>)}
+            {personas.map((p) => <option key={p.id} value={p.id}>{personaTitle(p)}</option>)}
             <option value="custom">Describe your own person…</option>
           </select>
         </label>
         {choice === "custom" ? (
           <>
             <textarea className="ac-input" rows={2} value={person} onChange={(e) => setPerson(e.target.value)}
-              placeholder="e.g. Founder of a payroll startup selling to fintech companies in India and Singapore" />
+              placeholder="e.g. Sales lead who wants to know which customer segments in our uploaded data grow fastest" />
             <input className="ac-input" value={goal} onChange={(e) => setGoal(e.target.value)} placeholder="Goal, e.g. find 20 target accounts" />
           </>
         ) : (

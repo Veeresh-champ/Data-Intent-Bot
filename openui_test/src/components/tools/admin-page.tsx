@@ -8,7 +8,9 @@ import {
   CheckCircle2,
   CircleDot,
   Coins,
+  Copy,
   KeyRound,
+  Link2,
   LayoutDashboard,
   LogOut,
   MessageSquare,
@@ -45,7 +47,7 @@ type Overview = {
     artifacts: number;
     satisfaction: number | null;
     ratings: number;
-    active_sessions: number;
+    active_sessions: number | null;
   };
   days: { day: string; messages: number; tokens: number; cost_usd: number; active_users: number }[];
   plans: { id: string; name: string; users: number }[];
@@ -62,6 +64,7 @@ type Overview = {
     signup_enabled: boolean;
     plan_limits_enforced: boolean;
     cookie_secure: boolean;
+    auth_provider?: string;
   };
   live: {
     requests: number;
@@ -90,7 +93,33 @@ type AdminUser = {
   api_keys: number;
 };
 
-type UserList = { users: AdminUser[]; plans: { id: string; name: string }[]; roles: string[]; me: string };
+type UserList = {
+  users: AdminUser[];
+  plans: { id: string; name: string }[];
+  roles: string[];
+  me: string;
+  can_manage?: boolean;
+  auth_provider?: string;
+};
+
+type Invite = {
+  id: string;
+  name: string;
+  role: string;
+  created_by: string;
+  created_at: string | null;
+  expires_at: string | null;
+  accepted_email: string | null;
+  status: "pending" | "accepted" | "expired" | "revoked";
+};
+
+const ROLE_LABELS: Record<string, string> = { analyst: "Analyst", manager: "Manager", admin: "Admin" };
+const ROLE_PHRASE: Record<string, string> = { analyst: "an analyst", manager: "a manager", admin: "an administrator" };
+
+/** Usernames show with "@"; email addresses (Better Auth accounts) as they are. */
+function handle(username: string) {
+  return username.includes("@") ? username : `@${username}`;
+}
 
 type Feedback = {
   up: number;
@@ -312,13 +341,133 @@ function AddUserForm({ plans, onCreated }: { plans: { id: string; name: string }
   );
 }
 
+function LinkBox({ label, url, expires }: { label: string; url: string; expires?: string | null }) {
+  const [copied, setCopied] = useState(false);
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      setCopied(false);
+    }
+  };
+  return (
+    <div className="qc-set-card qc-admin-link" role="status">
+      <p><Link2 size={14} /> {label}</p>
+      <div className="qc-admin-link__row">
+        <input className="qc-input" readOnly value={url} onFocus={(e) => e.target.select()} aria-label={label} />
+        <button type="button" className="qc-primary-button" onClick={() => void copy()}>
+          <Copy size={14} /> {copied ? "Copied" : "Copy link"}
+        </button>
+      </div>
+      <p className="qc-muted">
+        Send it to the person directly (chat or in person). It works once{expires ? ` and expires ${new Date(expires).toLocaleString()}` : ""}.
+        It is shown only now.
+      </p>
+    </div>
+  );
+}
+
+function InviteForm({ onCreated }: { onCreated: () => void }) {
+  const [form, setForm] = useState({ name: "", role: "analyst" });
+  const [state, setState] = useState({ error: "", ok: "" });
+  const [link, setLink] = useState<{ url: string; expires_at: string; name: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    setBusy(true);
+    try {
+      const body = await send("/api/admin/invites", "POST", form);
+      setLink({ url: body.url, expires_at: body.expires_at, name: body.name });
+      setState({ error: "", ok: "" });
+      setForm((f) => ({ name: "", role: f.role }));
+      onCreated();
+    } catch (err) {
+      setState({ error: (err as Error).message, ok: "" });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <form className="qc-set-card qc-admin-add" onSubmit={submit}>
+      <h3 className="qc-set-card__title"><UserPlus size={15} /> Invite a person</h3>
+      <p className="qc-muted">They open the link, enter their own email address and choose their own password.</p>
+      <div className="qc-admin-add__grid">
+        <label>
+          <span>Name</span>
+          <input className="qc-input" value={form.name} onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))} placeholder="Full name" required maxLength={80} autoComplete="off" />
+        </label>
+        <label>
+          <span>Role</span>
+          <select className="qc-select" value={form.role} onChange={(e) => setForm((f) => ({ ...f, role: e.target.value }))}>
+            <option value="analyst">Analyst</option>
+            <option value="manager">Manager</option>
+            <option value="admin">Administrator</option>
+          </select>
+        </label>
+        <div className="qc-admin-add__submit">
+          <button className="qc-primary-button" type="submit" disabled={busy || !form.name.trim()}>
+            <Link2 size={14} /> Create invite link
+          </button>
+        </div>
+      </div>
+      <Notice {...state} />
+      {link && <LinkBox label={`Invite link for ${link.name}`} url={link.url} expires={link.expires_at} />}
+    </form>
+  );
+}
+
+function InvitesList({ canManage, nonce }: { canManage: boolean; nonce: number }) {
+  const { data, error, loading, reload } = useApi<{ invites: Invite[] }>(`/api/admin/invites?n=${nonce}`);
+  const [state, setState] = useState({ error: "", ok: "" });
+  const open = (data?.invites ?? []).filter((invite) => invite.status === "pending");
+
+  const revoke = async (invite: Invite) => {
+    if (!window.confirm(`Revoke the invite for ${invite.name}? The link stops working.`)) return;
+    try {
+      await send(`/api/admin/invites/${invite.id}`, "DELETE");
+      setState({ error: "", ok: `Invite for ${invite.name} revoked.` });
+      reload();
+    } catch (err) {
+      setState({ error: (err as Error).message, ok: "" });
+    }
+  };
+
+  if (loading && !data) return null;
+  if (error) return <LoadState loading={false} error={error} onRetry={reload} />;
+  if (!open.length) return state.ok ? <Notice {...state} /> : null;
+  return (
+    <section className="qc-set-card">
+      <h3 className="qc-set-card__title"><Link2 size={15} /> Open invites</h3>
+      <Notice {...state} />
+      <ul className="qc-admin-invites">
+        {open.map((invite) => (
+          <li key={invite.id}>
+            <strong>{invite.name}</strong>
+            <span className="qc-pill">{ROLE_LABELS[invite.role] ?? invite.role}</span>
+            <span className="qc-muted">expires {invite.expires_at ? new Date(invite.expires_at).toLocaleString() : "—"} · by {invite.created_by}</span>
+            {canManage && (
+              <button type="button" className="qc-ghost-button" onClick={() => void revoke(invite)}>
+                <XCircle size={13} /> Revoke
+              </button>
+            )}
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
 function PasswordForm({ user, onDone }: { user: AdminUser; onDone: (message: string, error?: boolean) => void }) {
   const [password, setPassword] = useState("");
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     try {
       const body = await send(`/api/admin/users/${encodeURIComponent(user.username)}/password`, "POST", { new_password: password });
-      onDone(`New password set for @${user.username}; ${body.sessions_revoked} session${body.sessions_revoked === 1 ? "" : "s"} signed out.`);
+      onDone(`New password set for ${handle(user.username)}; ${body.sessions_revoked} session${body.sessions_revoked === 1 ? "" : "s"} signed out.`);
     } catch (err) {
       onDone((err as Error).message, true);
     }
@@ -326,7 +475,7 @@ function PasswordForm({ user, onDone }: { user: AdminUser; onDone: (message: str
   return (
     <form className="qc-admin-reset" onSubmit={submit}>
       <KeyRound size={14} />
-      <span>New password for <b>@{user.username}</b></span>
+      <span>New password for <b>{handle(user.username)}</b></span>
       <input
         className="qc-input"
         type="password"
@@ -351,6 +500,9 @@ function UsersTab({ canManage }: { canManage: boolean }) {
   const [state, setState] = useState({ error: "", ok: "" });
   const url = q.trim() ? `/api/admin/users?q=${encodeURIComponent(q.trim())}` : "/api/admin/users";
   const { data, error, loading, reload } = useApi<UserList>(url);
+  const betterAuth = data?.auth_provider === "better_auth";
+  const [inviteNonce, setInviteNonce] = useState(0);
+  const [resetLink, setResetLink] = useState<{ user: string; url: string; expires_at: string } | null>(null);
 
   const users = useMemo(() => {
     const all = data?.users ?? [];
@@ -371,16 +523,33 @@ function UsersTab({ canManage }: { canManage: boolean }) {
   };
 
   const toggleDisabled = (user: AdminUser) => {
-    if (!user.disabled && !window.confirm(`Disable @${user.username}? They are signed out at once and can't sign in until re-enabled.`)) return;
-    void patch(user, { disabled: !user.disabled }, user.disabled ? `@${user.username} can sign in again.` : `@${user.username} is disabled and signed out.`);
+    if (!user.disabled && !window.confirm(`Disable ${handle(user.username)}? They are signed out at once and can't sign in until re-enabled.`)) return;
+    void patch(user, { disabled: !user.disabled }, user.disabled ? `${handle(user.username)} can sign in again.` : `${handle(user.username)} is disabled and signed out.`);
   };
 
   const signOut = async (user: AdminUser) => {
-    if (!window.confirm(`Sign @${user.username} out of every device?`)) return;
+    if (!window.confirm(`Sign ${handle(user.username)} out of every device?`)) return;
     try {
       const body = await send(`/api/admin/users/${encodeURIComponent(user.username)}/sessions/revoke`, "POST");
-      setState({ error: "", ok: `Signed @${user.username} out of ${body.sessions_revoked} session${body.sessions_revoked === 1 ? "" : "s"}.` });
+      const count = body.sessions_revoked;
+      setState({
+        error: "",
+        ok: count == null
+          ? `Signed ${handle(user.username)} out of every device.`
+          : `Signed ${handle(user.username)} out of ${count} session${count === 1 ? "" : "s"}.`,
+      });
       reload();
+    } catch (err) {
+      setState({ error: (err as Error).message, ok: "" });
+    }
+  };
+
+  const makeResetLink = async (user: AdminUser) => {
+    if (!window.confirm(`Create a one-time password link for ${handle(user.username)}? Their API keys stop working now.`)) return;
+    try {
+      const body = await send(`/api/admin/users/${encodeURIComponent(user.username)}/reset-link`, "POST");
+      setResetLink({ user: user.display_name, url: body.url, expires_at: body.expires_at });
+      setState({ error: "", ok: "" });
     } catch (err) {
       setState({ error: (err as Error).message, ok: "" });
     }
@@ -398,7 +567,7 @@ function UsersTab({ canManage }: { canManage: boolean }) {
       <div className="qc-admin-toolbar">
         <label className="qc-admin-search">
           <Search size={14} aria-hidden="true" />
-          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search name or username" aria-label="Search users" />
+          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={betterAuth ? "Search name or email" : "Search name or username"} aria-label="Search users" />
         </label>
         <div className="qc-segmented" role="tablist" aria-label="Filter users">
           {(["all", "active", "disabled", "admins"] as const).map((id) => (
@@ -409,13 +578,16 @@ function UsersTab({ canManage }: { canManage: boolean }) {
         </div>
         {canManage && (
           <button type="button" className="qc-primary-button" onClick={() => setAdding((v) => !v)} aria-expanded={adding}>
-            <UserPlus size={14} /> Add user
+            <UserPlus size={14} /> {betterAuth ? "Invite person" : "Add user"}
           </button>
         )}
       </div>
 
-      {canManage && adding && data && <AddUserForm plans={data.plans} onCreated={() => reload()} />}
+      {canManage && adding && data && !betterAuth && <AddUserForm plans={data.plans} onCreated={() => reload()} />}
+      {canManage && adding && betterAuth && <InviteForm onCreated={() => setInviteNonce((n) => n + 1)} />}
+      {betterAuth && <InvitesList canManage={canManage} nonce={inviteNonce} />}
       <Notice {...state} />
+      {resetLink && <LinkBox label={`Password link for ${resetLink.user}`} url={resetLink.url} expires={resetLink.expires_at} />}
 
       <section className="qc-set-card qc-set-card--flush">
         <LoadState loading={loading && !data} error={error} onRetry={reload} />
@@ -450,7 +622,7 @@ function UsersTab({ canManage }: { canManage: boolean }) {
                             </span>
                             <span className="qc-admin-user__text">
                               <strong>{user.display_name} {isMe && <span className="qc-pill qc-admin-you">You</span>}</strong>
-                              <span>@{user.username} · joined {relative(user.created_at)}</span>
+                              <span>{handle(user.username)} · joined {relative(user.created_at)}</span>
                             </span>
                           </span>
                         </td>
@@ -460,10 +632,11 @@ function UsersTab({ canManage }: { canManage: boolean }) {
                             value={user.role}
                             disabled={isMe || !canManage}
                             title={isMe ? "You can't change your own role" : !canManage ? "Only administrators can change roles" : undefined}
-                            onChange={(e) => void patch(user, { role: e.target.value }, `@${user.username} is now ${e.target.value === "admin" ? "an administrator" : "an analyst"}.`)}
+                            onChange={(e) => void patch(user, { role: e.target.value }, `${handle(user.username)} is now ${ROLE_PHRASE[e.target.value] ?? e.target.value}.`)}
                             aria-label={`Role of ${user.username}`}
                           >
                             <option value="analyst">Analyst</option>
+                            <option value="manager">Manager</option>
                             <option value="admin">Admin</option>
                           </select>
                         </td>
@@ -472,7 +645,7 @@ function UsersTab({ canManage }: { canManage: boolean }) {
                             className="qc-select qc-select--compact"
                             value={user.plan}
                             disabled={!canManage}
-                            onChange={(e) => void patch(user, { plan: e.target.value }, `@${user.username} moved to the ${e.target.value} plan.`)}
+                            onChange={(e) => void patch(user, { plan: e.target.value }, `${handle(user.username)} moved to the ${e.target.value} plan.`)}
                             aria-label={`Plan of ${user.username}`}
                           >
                             {data.plans.map((plan) => <option key={plan.id} value={plan.id}>{plan.name}</option>)}
@@ -490,10 +663,16 @@ function UsersTab({ canManage }: { canManage: boolean }) {
                         <td>{relative(user.last_active)}</td>
                         <td>
                           {canManage && <span className="qc-admin-actions">
-                            <button type="button" className="qc-icon-button" title="Set a new password" aria-label={`Set a new password for ${user.username}`} onClick={() => setResetFor(resetFor === user.username ? null : user.username)}>
-                              <KeyRound size={15} />
-                            </button>
-                            <button type="button" className="qc-icon-button" title="Sign out everywhere" aria-label={`Sign ${user.username} out everywhere`} disabled={isMe || !user.signed_in} onClick={() => void signOut(user)}>
+                            {betterAuth ? (
+                              <button type="button" className="qc-icon-button" title="Create a password link" aria-label={`Create a password link for ${user.username}`} onClick={() => void makeResetLink(user)}>
+                                <KeyRound size={15} />
+                              </button>
+                            ) : (
+                              <button type="button" className="qc-icon-button" title="Set a new password" aria-label={`Set a new password for ${user.username}`} onClick={() => setResetFor(resetFor === user.username ? null : user.username)}>
+                                <KeyRound size={15} />
+                              </button>
+                            )}
+                            <button type="button" className="qc-icon-button" title="Sign out everywhere" aria-label={`Sign ${user.username} out everywhere`} disabled={isMe || (!betterAuth && !user.signed_in)} onClick={() => void signOut(user)}>
                               <LogOut size={15} />
                             </button>
                             <button
@@ -509,7 +688,7 @@ function UsersTab({ canManage }: { canManage: boolean }) {
                           </span>}
                         </td>
                       </tr>
-                      {canManage && resetFor === user.username && (
+                      {canManage && !betterAuth && resetFor === user.username && (
                         <tr className="qc-admin-table__expand">
                           <td colSpan={9}>
                             <PasswordForm
@@ -618,7 +797,10 @@ const ACTIONS: Record<string, string> = {
   "user.create": "created",
   "user.update": "updated",
   "user.password_reset": "set a new password for",
+  "user.password_link": "created a password link for",
   "user.sessions_revoke": "signed out",
+  "invite.create": "created an invite for",
+  "invite.revoke": "revoked invite",
 };
 
 function describe(details: Record<string, unknown>) {
@@ -639,7 +821,7 @@ function ActivityTab() {
             <li key={`${event.at}-${index}`}>
               <span className="qc-admin-timeline__dot" aria-hidden="true" />
               <div>
-                <p><b>@{event.actor}</b> {ACTIONS[event.action] ?? event.action} <b>@{event.target}</b></p>
+                <p><b>{handle(event.actor)}</b> {ACTIONS[event.action] ?? event.action} <b>{event.target}</b></p>
                 <span className="qc-muted">{relative(event.at)}{Object.keys(event.details).length ? ` · ${describe(event.details)}` : ""}</span>
               </div>
             </li>
@@ -661,6 +843,12 @@ function SystemTab({ data }: { data: Overview }) {
     { label: "Jev routing", ok: s.jev_enabled, detail: s.jev_enabled ? "Enabled" : "LangChain classifier only", optional: true },
     { label: "Graphiti knowledge graph", ok: s.graphiti_enabled, detail: s.graphiti_enabled ? "Enabled" : "Off", optional: true },
     { label: "Langfuse tracing", ok: s.langfuse_enabled, detail: s.langfuse_enabled ? "Sending traces" : "Off", optional: true },
+    {
+      label: "Sign-in",
+      ok: s.auth_provider === "better_auth",
+      detail: s.auth_provider === "better_auth" ? "Better Auth: email + password, accounts by invite link" : "Built-in username login (development)",
+      optional: true,
+    },
     { label: "Self-service sign-up", ok: s.signup_enabled, detail: s.signup_enabled ? "Anyone can create an account" : "Admins create accounts", optional: true },
     { label: "Plan limits", ok: s.plan_limits_enforced, detail: s.plan_limits_enforced ? "Daily limits enforced" : "Unlimited for everyone", optional: true },
   ];
@@ -711,7 +899,7 @@ export function AdminPage({ isAdmin, canManageUsers = false }: { isAdmin: boolea
     return (
       <ToolPage icon={<ShieldCheck size={13} />} eyebrow="Admin console" title="Administrators only">
         <div className="qc-state qc-state--error" role="alert">
-          <ShieldCheck size={18} /> <span>You need an administrator account to open the admin console.</span>
+          <ShieldCheck size={18} /> <span>You need an administrator or manager account to open the admin console.</span>
         </div>
       </ToolPage>
     );
@@ -722,7 +910,9 @@ export function AdminPage({ isAdmin, canManageUsers = false }: { isAdmin: boolea
       icon={<ShieldCheck size={13} />}
       eyebrow="Admin console"
       title="Workspace administration"
-      description="People, usage, answer quality and service health for the whole workspace, in one place."
+      description={canManageUsers
+        ? "People, usage, answer quality and service health for the whole workspace, in one place."
+        : "Read-only view for managers: people, usage, answer quality and service health."}
       actions={
         <button type="button" className="qc-ghost-button" onClick={overview.reload}>
           <RefreshCw size={13} /> Refresh

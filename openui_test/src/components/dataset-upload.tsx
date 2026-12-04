@@ -360,7 +360,7 @@ export function DatasetUpload({
             )}
             <label className="qc-upload__field">
               Tags <span className="qc-muted">(comma separated)</span>
-              <input value={tags} onChange={(e) => setTags(e.target.value)} placeholder="e.g. insurance, vaf" maxLength={200} />
+              <input value={tags} onChange={(e) => setTags(e.target.value)} placeholder="e.g. finance, 2024, customers" maxLength={200} />
             </label>
             <label className="qc-upload__field qc-upload__field--wide">
               Description <span className="qc-muted">(helps the chatbot and other admins)</span>

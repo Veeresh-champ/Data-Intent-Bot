@@ -26,13 +26,17 @@ function headlineIcon(card: InsightCard) {
   return <Sparkles size={16} />;
 }
 
-/** The original Insights overview, kept as the "Classic" view of Insights studio. */
+/**
+ * The original Insights overview, kept as the "Classic" view of Insights
+ * studio. Rendered only when one of its built-in datasets is present.
+ */
 export function ClassicInsightsPage({ embedded = false }: { embedded?: boolean }) {
   const { datasets, dataset, setDataset } = useDataset();
-  const { data, error, loading, reload } = useApi<Overview>(`/api/insights/overview?dataset=${dataset}`);
+  const { data, error, loading, reload } = useApi<Overview>(dataset ? `/api/insights/overview?dataset=${dataset}` : null);
   const hr = dataset === "ibm_hr";
   const [mapId, setMapId] = useState<string | null>(null);
   const activeMap = data?.maps.find((m) => m.id === mapId) ?? [...(data?.maps ?? [])].sort((a, b) => b.places.length - a.places.length)[0];
+  if (!dataset) return null;
 
   return (
     <SectionPage
