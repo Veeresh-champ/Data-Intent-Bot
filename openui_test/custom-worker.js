@@ -9,8 +9,28 @@ export { DOQueueHandler, DOShardedTagCache, BucketCachePurge } from "./.open-nex
 
 const DEFAULT_BACKEND_URL = "https://queryable-chatbot-api.onrender.com";
 
+// The backend blocks browser writes whose Origin is not its FRONTEND_URL
+// (CSRF protection). This site can be reached on more than one address
+// (workers.dev names, custom domains), so a same-origin request from this
+// Worker's own pages has its Origin removed before it is proxied: the backend
+// lets requests without an Origin through. A request from any other site keeps
+// its foreign Origin and is still refused by the backend.
+const PROXIED = /^\/(api\/|a2a$|ask(\/|$))/;
+
+function dropOwnOrigin(request) {
+  const origin = request.headers.get("origin");
+  if (!origin) return request;
+  const url = new URL(request.url);
+  if (origin !== url.origin || !PROXIED.test(url.pathname)) return request;
+  const headers = new Headers(request.headers);
+  headers.delete("origin");
+  return new Request(request, { headers });
+}
+
 const worker = {
-  fetch: handler.fetch,
+  fetch(request, env, ctx) {
+    return handler.fetch(dropOwnOrigin(request), env, ctx);
+  },
 
   async scheduled(_controller, env, ctx) {
     const base = (env.BACKEND_URL || DEFAULT_BACKEND_URL).replace(/\/+$/, "");
