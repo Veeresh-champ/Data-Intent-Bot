@@ -198,9 +198,14 @@ def admin_client(app_client, mongo):
     users.delete_many({"username": "pgadmin"})
 
 
-def test_playground_is_open_to_everyone(logged_in, app_client):
-    assert logged_in.get("/api/agent/playground/status").status_code == 200
-    logged_in.post("/api/auth/logout")
+def test_playground_refuses_standard_users(logged_in):
+    # Every playground route is for administrators (see test_playground_status_signals).
+    assert logged_in.get("/api/agent/playground/status").status_code == 403
+    assert logged_in.post("/api/agent/playground/mcp", json={"tool": "list_datasets"}).status_code == 403
+    assert logged_in.post("/api/agent/playground/personal", json={"persona_id": "people-lead"}).status_code == 403
+
+
+def test_playground_needs_a_session(app_client):
     assert app_client.get("/api/agent/playground/status").status_code == 401
 
 

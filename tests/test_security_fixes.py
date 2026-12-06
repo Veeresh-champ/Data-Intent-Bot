@@ -67,10 +67,9 @@ def test_workspace_pages_are_open_to_members(logged_in, path):
 
 
 @pytest.mark.parametrize("path", ["/api/admin/agents", "/api/admin/integrations"])
-def test_agent_map_is_open_to_everyone_signed_in(logged_in, app_client, path):
-    # Open to every user; the map lists only datasets the caller may read
-    # (test_hardening checks that private uploads of others stay hidden).
-    assert logged_in.get(path).status_code == 200
+def test_agent_pages_are_for_administrators(logged_in, app_client, path):
+    # Standard users are refused (test_hardening checks managers and admins).
+    assert logged_in.get(path).status_code == 403
     logged_in.post("/api/auth/logout")
     assert app_client.get(path).status_code == 401
 

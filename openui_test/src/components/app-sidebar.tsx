@@ -56,25 +56,39 @@ const TOOLS = [
   { path: TOOL_ROUTES.geo, label: "Geo explorer", icon: <Globe2 size={16} /> },
 ];
 
-/** Workspace pages and who sees them. The backend enforces the same rules:
- *   manager - Admin console: people and roles (managers read-only, admins change)
- *   all     - every tool, for every signed-in user; each person sees only
- *             their own data (and data shared with them) */
-type Access = "admin" | "manager" | "all";
-const ADMIN_TOOLS: { path: string; label: string; icon: React.ReactNode; access: Access }[] = [
-  { path: TOOL_ROUTES.admin, label: "Admin console", icon: <ShieldCheck size={16} />, access: "manager" },
-  { path: TOOL_ROUTES.catalog, label: "Data catalog", icon: <Database size={16} />, access: "all" },
-  { path: TOOL_ROUTES.prompts, label: "Prompt library", icon: <BookOpen size={16} />, access: "all" },
-  { path: TOOL_ROUTES.connections, label: "Agent connections", icon: <Workflow size={16} />, access: "all" },
-  { path: TOOL_ROUTES.agents, label: "Agent map", icon: <Network size={16} />, access: "all" },
-  { path: TOOL_ROUTES.integrations, label: "Integrations", icon: <Plug size={16} />, access: "all" },
-];
+/** Who may open each page. The backend enforces the same rules (a refused
+ * call answers 403); hiding a page here is only a convenience.
+ *   admin   - administrators only
+ *   manager - administrators, and managers read-only (Admin console) */
+export type Access = "admin" | "manager";
 
-function canSee(access: Access, role: string) {
-  if (access === "all") return true;
+export function canSee(access: Access, role: string | undefined) {
   if (access === "manager") return role === "admin" || role === "manager";
   return role === "admin";
 }
+
+/** Pages limited to some roles. Every other page is part of the user workspace. */
+export const RESTRICTED_ROUTES: Partial<Record<string, Access>> = {
+  [TOOL_ROUTES.admin]: "manager",
+  [TOOL_ROUTES.connections]: "admin",
+  [TOOL_ROUTES.agents]: "admin",
+  [TOOL_ROUTES.integrations]: "admin",
+};
+
+/** Everyone's own data and starting points; each person sees only their own
+ * datasets and those shared with them. Administrators manage projects here. */
+const WORKSPACE = [
+  { path: TOOL_ROUTES.catalog, label: "My datasets", adminLabel: "Data catalog", icon: <Database size={16} /> },
+  { path: TOOL_ROUTES.prompts, label: "Prompt library", adminLabel: "Prompt library", icon: <BookOpen size={16} /> },
+];
+
+/** Running the workspace: people, usage, and how the agents are connected. */
+const ADMIN_TOOLS: { path: string; label: string; icon: React.ReactNode }[] = [
+  { path: TOOL_ROUTES.admin, label: "Admin console", icon: <ShieldCheck size={16} /> },
+  { path: TOOL_ROUTES.connections, label: "Agent connections", icon: <Workflow size={16} /> },
+  { path: TOOL_ROUTES.agents, label: "Agent map", icon: <Network size={16} /> },
+  { path: TOOL_ROUTES.integrations, label: "Integrations", icon: <Plug size={16} /> },
+];
 
 /** Gear button that opens Settings (sidebar footer and mobile header). */
 export function SettingsButton({ className = "qc-icon-button" }: { className?: string }) {
@@ -138,8 +152,9 @@ function SearchShortcut() {
 }
 
 /**
- * ChatGPT/Claude-style sidebar: brand header, New chat + Search, a Tools
- * section, recent conversations, and the signed-in user at the bottom.
+ * Sidebar: brand header, New chat + Search, Tools, Artifacts, My workspace,
+ * the Admin section (administrators; managers see the console only), recent
+ * conversations, and the signed-in user at the bottom.
  * Built from OpenUI's own sidebar parts, so collapse, mobile drawer and
  * tooltips keep working. Called as a function (not <AppSidebar/>) because
  * AgentInterface finds its slots by the type of its direct children.
@@ -188,8 +203,23 @@ export function renderSidebar({
       </SideSection>
 
       {user && (
+        <SideSection id="workspace" label="My workspace">
+          {WORKSPACE.map((page) => (
+            <AgentInterface.SidebarItem
+              key={page.path}
+              icon={page.icon}
+              path={page.path}
+            >
+              {user.role === "admin" ? page.adminLabel : page.label}
+            </AgentInterface.SidebarItem>
+          ))}
+        </SideSection>
+      )}
+
+      {/* Standard users never see this section; managers see only the console. */}
+      {user && canSee("manager", user.role) && (
         <SideSection id="admin" label="Admin">
-          {ADMIN_TOOLS.filter((tool) => canSee(tool.access, user.role)).map((tool) => (
+          {ADMIN_TOOLS.filter((tool) => canSee(RESTRICTED_ROUTES[tool.path] ?? "admin", user.role)).map((tool) => (
             <AgentInterface.SidebarItem
               key={tool.path}
               icon={tool.icon}
@@ -211,15 +241,13 @@ export function renderSidebar({
             {user.display_name.slice(0, 1).toUpperCase()}
           </span>
           <span className="qc-side-user__text">
-            <strong>{user.display_name}</strong>
-            <span>
-              {user.role === "admin"
-                ? "Administrator"
-                : user.role === "manager"
-                  ? "Manager"
-                  : user.plan
-                  ? `${user.plan.charAt(0).toUpperCase()}${user.plan.slice(1)} plan`
-                  : "Analyst"}
+            <strong title={user.email ?? user.display_name}>{user.display_name}</strong>
+            {/* The role comes from the server (Better Auth); this badge only shows it. */}
+            <span
+              className={`qc-role-badge qc-role-badge--${user.role === "admin" || user.role === "manager" ? user.role : "user"}`}
+              title="Your role is set by an administrator"
+            >
+              {user.role === "admin" ? "Admin" : user.role === "manager" ? "Manager" : "User"}
             </span>
           </span>
           <SettingsButton className="qc-side-user__action" />
