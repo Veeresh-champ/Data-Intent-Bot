@@ -7,7 +7,7 @@ import handler from "./.open-next/worker.js";
 
 export { DOQueueHandler, DOShardedTagCache, BucketCachePurge } from "./.open-next/worker.js";
 
-const DEFAULT_BACKEND_URL = "https://queryable-chatbot-api.onrender.com";
+const DEFAULT_BACKEND_URL = "https://intentbot-api.onrender.com";
 
 // The backend blocks browser writes whose Origin is not its FRONTEND_URL
 // (CSRF protection). This site can be reached on more than one address

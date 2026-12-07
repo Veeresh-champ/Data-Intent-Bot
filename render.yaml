@@ -7,7 +7,7 @@
 
 services:
   - type: web
-    name: queryable-chatbot-api
+    name: intentbot-api
     runtime: docker
     plan: free
     region: singapore
