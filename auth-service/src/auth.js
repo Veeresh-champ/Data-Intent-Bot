@@ -69,7 +69,7 @@ export function createAuth(config, db, client) {
       disableSignUp: !config.selfSignup,
       // With emailed sign-in codes a new account is not signed in by sign-up:
       // the person signs in and proves the email address with the code.
-      autoSignIn: !config.emailCode,
+      autoSignIn: !config.emailCodeRequired,
       minPasswordLength: MIN_PASSWORD,
       maxPasswordLength: MAX_PASSWORD,
       revokeSessionsOnPasswordReset: true,
@@ -83,11 +83,14 @@ export function createAuth(config, db, client) {
         allowDifferentEmails: false,
       },
     },
-    // Emailed sign-in codes: every account has the second step switched on
-    // from the start (existing accounts are switched on at service start).
+    // Emailed sign-in codes. With EMAIL_CODE_REQUIRED every account has the
+    // second step switched on from the start (existing accounts are switched on
+    // at service start); otherwise the code is a sign-in choice, not a second step.
     ...(config.emailCode
       ? {
-        databaseHooks: { user: { create: { before: async (user) => ({ data: { ...user, twoFactorEnabled: true } }) } } },
+        ...(config.emailCodeRequired
+          ? { databaseHooks: { user: { create: { before: async (user) => ({ data: { ...user, twoFactorEnabled: true } }) } } } }
+          : {}),
         // A correct emailed second-step code proves the person owns the inbox:
         // mark the address verified. Otherwise their first passwordless sign-in
         // would treat the account as unproven and wipe its password and sessions.

@@ -243,14 +243,15 @@ export function AuthScreen({ initialMode }: { initialMode: AuthMode }) {
         }
         fetch("/api/auth/onboarding/providers", { cache: "no-store" })
           .then((response) => (response.ok ? response.json() : {}))
-          .then((data: { providers?: string[]; self_signup?: boolean; passkeys?: boolean; email_code?: boolean }) => {
+          .then((data: { providers?: string[]; self_signup?: boolean; passkeys?: boolean; email_code?: boolean; email_code_required?: boolean }) => {
             setSsoProviders((data.providers ?? []).filter((p): p is SsoProvider => p === "google" || p === "microsoft"));
             setSelfSignup(Boolean(data.self_signup));
             setPasskeysOn(Boolean(data.passkeys));
             setEmailCode(Boolean(data.email_code));
             if (!data.self_signup) setMode("signin");
-            // The emailed code is the main way in; the password form is the fallback.
-            if (data.email_code) setStep((current) => (current === "password" ? "email" : current));
+            // A required emailed code makes it the main way in. When it is only a
+            // choice, the password form comes first with "Email me a code instead".
+            if (data.email_code && data.email_code_required) setStep((current) => (current === "password" ? "email" : current));
           })
           .catch(() => setSsoProviders([]));
       })

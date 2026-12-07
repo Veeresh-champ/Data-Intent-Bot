@@ -16,6 +16,7 @@ import { MongoClient } from "mongodb";
 
 import { createAuth, enabledProviders } from "./auth.js";
 import { loadConfig, ROLES } from "./config.js";
+import { checkSmtp } from "./mailer.js";
 import { cleanName, Onboarding, OnboardingError, validateEmail, validatePassword } from "./onboarding.js";
 
 const MAX_BODY = 64 * 1024;
@@ -103,9 +104,17 @@ export async function createApp(config = loadConfig()) {
   const onboarding = new Onboarding(db, config);
   await onboarding.ensureIndexes();
   const authContext = await auth.$context;
-  if (config.emailCode) {
+  if (config.emailCode && config.emailCodeRequired) {
     // Every existing account also gets the emailed code from now on.
     await db.collection("user").updateMany({ twoFactorEnabled: { $ne: true } }, { $set: { twoFactorEnabled: true } });
+  } else {
+    // The emailed code is not required after a password: accounts that only
+    // had it (no authenticator app set up) sign in with the password alone,
+    // or choose "Email me a code" instead.
+    const withApp = await db.collection("twoFactor").distinct("userId");
+    await db.collection("user").updateMany(
+      { twoFactorEnabled: true, _id: { $nin: withApp } },
+      { $set: { twoFactorEnabled: false } });
   }
 
   // Same-origin check for the public onboarding POSTs (Better Auth does its
@@ -232,8 +241,8 @@ export async function createApp(config = loadConfig()) {
         const where = [{ field: "userId", value: target.id }];
         await authContext.adapter.deleteMany({ model: "twoFactor", where });
         if (config.passkeys) await authContext.adapter.deleteMany({ model: "passkey", where });
-        // With emailed codes the second step stays on (by email).
-        await authContext.internalAdapter.updateUser(target.id, { twoFactorEnabled: Boolean(config.emailCode) });
+        // With required emailed codes the second step stays on (by email).
+        await authContext.internalAdapter.updateUser(target.id, { twoFactorEnabled: Boolean(config.emailCode && config.emailCodeRequired) });
         await authContext.internalAdapter.deleteUserSessions(target.id);
         await onboarding.record("user.mfa_reset", { email: target.email, actor: admin.email, ip });
         return json(res, 200, { ok: true });
@@ -261,6 +270,7 @@ export async function createApp(config = loadConfig()) {
         self_signup: Boolean(config.selfSignup),
         passkeys: Boolean(config.passkeys),
         email_code: Boolean(config.emailCode),
+        email_code_required: Boolean(config.emailCode && config.emailCodeRequired),
       });
     }
 
@@ -353,8 +363,8 @@ export async function createApp(config = loadConfig()) {
   // Endpoints the browser must not call directly. Account administration goes
   // through the backend (/api/admin/*), which forwards to /internal/*.
   const BLOCKED = [/^\/api\/auth\/admin\//, /^\/api\/auth\/delete-user/,
-    // The emailed code is a workspace rule, so people cannot switch it off.
-    ...(config.emailCode ? [/^\/api\/auth\/two-factor\/disable/] : []),
+    // A required emailed code is a workspace rule, so people cannot switch it off.
+    ...(config.emailCode && config.emailCodeRequired ? [/^\/api\/auth\/two-factor\/disable/] : []),
     // Only the passwordless sign-in part of the email-code plugin is used.
     /^\/api\/auth\/email-otp\/(check-verification-otp|verify-email|request-password-reset|reset-password|request-email-change|change-email)/,
     /^\/api\/auth\/forget-password\//,
@@ -477,6 +487,17 @@ export async function createApp(config = loadConfig()) {
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
   const config = loadConfig();
+  if (config.emailCode && config.smtp) {
+    const problem = await checkSmtp(config.smtp);
+    if (problem && !config.emailCodeRequired) {
+      // Codes are only a choice here: hide that choice, keep password sign-in.
+      config.emailCode = false;
+      console.warn(`[email] SMTP login failed (${problem}).`);
+      console.warn("[email] \"Email me a code\" is hidden; people sign in with their password. Fix SMTP_* in auth-service/.env and restart.");
+    } else if (problem) {
+      console.warn(`[email] SMTP login failed (${problem}). EMAIL_CODE_REQUIRED=true, so sign-in codes cannot be delivered until SMTP_* is fixed.`);
+    }
+  }
   const app = await createApp(config);
   app.server.listen(config.port, config.host, () => {
     console.log(`auth-service listening on http://${config.host}:${config.port}`);

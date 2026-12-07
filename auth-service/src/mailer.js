@@ -10,6 +10,29 @@ function escapeHtml(text) {
   return String(text).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 }
 
+// Logs in to the SMTP server once (sends nothing). Returns null when it works,
+// otherwise the reason, so the service can stop offering emailed codes instead
+// of telling people a code is on its way when it can never arrive.
+export async function checkSmtp(smtp) {
+  const transport = nodemailer.createTransport({
+    host: smtp.host,
+    port: smtp.port,
+    secure: smtp.port === 465,
+    requireTLS: smtp.port !== 465,
+    auth: { user: smtp.user, pass: smtp.pass },
+    connectionTimeout: 10_000,
+    greetingTimeout: 10_000,
+  });
+  try {
+    await transport.verify();
+    return null;
+  } catch (error) {
+    return error?.message?.split("\n")[0] || String(error);
+  } finally {
+    transport.close();
+  }
+}
+
 export function createMailer(config) {
   if (config.sendMail) return config.sendMail; // tests inject a fake
   const smtp = config.smtp;
