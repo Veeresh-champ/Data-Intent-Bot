@@ -86,6 +86,10 @@ export function loadConfig() {
     // EMAIL_CODE_SIGNIN=true: every email + password sign-in also needs a
     // 6-digit code sent to that email address (needs SMTP_* in production).
     emailCode: ["1", "true", "yes", "on"].includes(String(process.env.EMAIL_CODE_SIGNIN ?? "").trim().toLowerCase()),
+    // EMAIL_CODE_REQUIRED=true: a password sign-in ALSO needs the emailed code.
+    // false (default): people choose either the password or the emailed code;
+    // a password sign-in alone is enough (unless they set up an authenticator app).
+    emailCodeRequired: ["1", "true", "yes", "on"].includes(String(process.env.EMAIL_CODE_REQUIRED ?? "").trim().toLowerCase()),
     emailCodeMinutes: 10,
     smtp: smtpConfig(),
     // SELF_SIGNUP=true: anyone may create an account (email + password or

@@ -33,7 +33,7 @@ const worker = {
   },
 
   async scheduled(_controller, env, ctx) {
-    const base = (env.BACKEND_URL || DEFAULT_BACKEND_URL).replace(/\/+$/, "");
+    const base = (String(env.BACKEND_URL ?? "").trim() || DEFAULT_BACKEND_URL).replace(/\/+$/, "");
     ctx.waitUntil(
       fetch(`${base}/api/livez`, {
         headers: { "user-agent": "queryable-chatbot-keep-warm" },

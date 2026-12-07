@@ -116,7 +116,9 @@ export function SecurityTab() {
       setHasPassword(Boolean((await auth("/onboarding/password"))?.has_password));
       setDevices((await auth("/list-sessions")) ?? []);
       const features = await auth("/onboarding/providers");
-      setEmailCodeOn(Boolean(features?.email_code));
+      // Only a required emailed code is a second step for everyone; an optional
+      // one is just another way to sign in.
+      setEmailCodeOn(Boolean(features?.email_code_required));
       const on = Boolean(features?.passkeys);
       setPasskeysOn(on);
       setPasskeys(on ? (await auth("/passkey/list-user-passkeys")) ?? [] : []);

@@ -27,6 +27,7 @@ const config = {
   loginLockoutMinutes: 15,
   selfSignup: true,
   emailCode: true,
+  emailCodeRequired: true,
   emailCodeMinutes: 10,
   sendMail: async ({ to, code, minutes }) => { outbox.set(to, { code, minutes }); },
 };

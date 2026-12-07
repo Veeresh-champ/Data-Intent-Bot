@@ -3,11 +3,23 @@ import type { NextConfig } from "next";
 // The browser only ever talks to this Next.js origin. Every /api/* call is
 // forwarded to the FastAPI backend, which owns authentication, routing,
 // MongoDB access and all API keys.
-const BACKEND_URL = process.env.BACKEND_URL ?? "http://127.0.0.1:8000";
+// Values pasted into a dashboard (Cloudflare, Render) often carry a stray space,
+// quotes or a trailing slash; Next.js rejects a rewrite whose destination does
+// not start with http(s)://, so the whole build fails. Clean them first.
+function serviceUrl(name: string, fallback?: string): string | undefined {
+  const raw = process.env[name]?.trim().replace(/^["']|["']$/g, "").trim();
+  const value = (raw || fallback)?.replace(/\/+$/, "");
+  if (value && !/^https?:\/\//.test(value)) {
+    throw new Error(`${name} must start with http:// or https:// (got "${process.env[name]}").`);
+  }
+  return value;
+}
+
+const BACKEND_URL = serviceUrl("BACKEND_URL", "http://127.0.0.1:8000");
 // Better Auth service (auth-service/). When set, /api/auth/* (sign-in,
 // sign-out, invite and password links) goes there instead of the backend,
 // on the same origin so its session cookie is first-party.
-const AUTH_URL = process.env.AUTH_URL?.replace(/\/+$/, "");
+const AUTH_URL = serviceUrl("AUTH_URL");
 const isDev = process.env.NODE_ENV !== "production";
 
 // Content-Security-Policy. Everything is served from this origin (API calls
