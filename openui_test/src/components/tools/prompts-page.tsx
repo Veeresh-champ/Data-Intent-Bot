@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { ArrowUpRight, BookOpen, Bookmark, Building2, Database, Globe2, Plus, Search, ShoppingCart, Trash2, TrendingUp } from "lucide-react";
+import { ArrowUpRight, BookOpen, Bookmark, Database, Plus, Search, Trash2 } from "lucide-react";
 
 import { ToolPage, useApi, useAsk } from "@/components/tools/shared";
 import { authFetch, errorMessage } from "@/lib/api";
