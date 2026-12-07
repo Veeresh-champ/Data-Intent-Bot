@@ -27,7 +27,7 @@
   "vars": {
     "SESSION_COOKIE_NAME": "qc_session",
     // Backend pinged by the keep-warm cron (not a secret).
-    "BACKEND_URL": "https://queryable-chatbot-api.onrender.com"
+    "BACKEND_URL": "https://intentbot-api.onrender.com"
   },
   "observability": {
     "enabled": true

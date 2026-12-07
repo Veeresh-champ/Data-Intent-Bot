@@ -62,23 +62,23 @@ def people(app_client, user):
 # ---------------------------------------------------------------- 1. agent map
 
 
-def test_agent_map_is_open_to_everyone_and_hides_private_uploads(app_client, user, people):
+def test_agent_map_is_admin_only_and_hides_private_uploads(app_client, user, people):
     login(app_client, user)
     assert app_client.post("/api/catalog/upload", files=_file()).status_code == 201  # private
-    own = app_client.get("/api/admin/agents")
-    assert own.status_code == 200
-    assert "secret_plan" in {d["name"] for d in own.json()["data"]}  # the uploader sees their own
-    assert app_client.get("/api/admin/integrations").status_code == 200
+    assert app_client.get("/api/admin/agents").status_code == 403  # standard users: workspace only
+    assert app_client.get("/api/admin/integrations").status_code == 403
 
-    login(app_client, MANAGER)
+    login(app_client, MANAGER)  # managers read the Admin console only
+    assert app_client.get("/api/admin/agents").status_code == 403
+    assert app_client.get("/api/admin/integrations").status_code == 403
+
+    login(app_client, BOSS)  # private means private: administrators included
     body = app_client.get("/api/admin/agents")
     assert body.status_code == 200
     names = {d["name"] for d in body.json()["data"]}
     assert "secret_plan" not in names and "span_companies" in names
     assert "data:secret_plan" not in json.dumps(body.json()["agents"])
-
-    login(app_client, BOSS)  # private means private: administrators included
-    assert "secret_plan" not in {d["name"] for d in app_client.get("/api/admin/agents").json()["data"]}
+    assert app_client.get("/api/admin/integrations").status_code == 200
     projects_view = app_client.get("/api/projects").json()
     assert "secret_plan" not in {d["name"] for d in projects_view["unassigned"]}
 

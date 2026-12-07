@@ -24,7 +24,7 @@ import { OpportunitiesPage } from "@/components/tools/opportunities-page";
 import { QueryableAssistantMessage } from "@/components/assistant-message";
 import { renderSidebar, SettingsButton, TOOL_ROUTES } from "@/components/app-sidebar";
 import { artifactRenderers as queryRenderers } from "@/components/query-inspector";
-import { ChatFileDrop } from "@/components/admin-only";
+import { AdminOnly, ChatFileDrop } from "@/components/admin-only";
 import { AdminPage } from "@/components/tools/admin-page";
 import { AgentMapPage } from "@/components/tools/agent-map-page";
 import { IntegrationsPage } from "@/components/tools/integrations-page";
@@ -282,13 +282,13 @@ export default function CloudChat() {
             <PromptsPage />
           </AgentInterface.Route>
           <AgentInterface.Route path={TOOL_ROUTES.agents}>
-            <AgentMapPage />
+            <AdminOnly role={user?.role ?? null}><AgentMapPage /></AdminOnly>
           </AgentInterface.Route>
           <AgentInterface.Route path={TOOL_ROUTES.connections}>
-            <AgentConnectionsPage />
+            <AdminOnly role={user?.role ?? null}><AgentConnectionsPage /></AdminOnly>
           </AgentInterface.Route>
           <AgentInterface.Route path={TOOL_ROUTES.integrations}>
-            <IntegrationsPage />
+            <AdminOnly role={user?.role ?? null}><IntegrationsPage /></AdminOnly>
           </AgentInterface.Route>
           <AgentInterface.Route path={TOOL_ROUTES.admin}>
             <AdminPage isAdmin={user?.role === "admin" || user?.role === "manager"} canManageUsers={user?.role === "admin"} />

@@ -324,7 +324,6 @@ export function SecurityTab() {
 
         {step === "scan" && (
           <form className="qc-sec-scan" onSubmit={confirmCode}>
-            {/* eslint-disable-next-line @next/next/no-img-element -- generated data: URL */}
             {qr && <img src={qr} alt="QR code for your authenticator app" width={200} height={200} />}
             <div className="qc-set-form">
               <ol className="qc-sec-steps">

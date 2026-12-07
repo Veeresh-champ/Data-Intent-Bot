@@ -103,6 +103,35 @@
 .qc-side-user__text span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .qc-side-user__action { width: 28px; flex: none; }
 
+/* Role badge under the name in the sidebar footer (Admin / Manager / User). */
+.qc-side-user__text .qc-role-badge {
+  justify-self: start;
+  margin-top: 2px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  line-height: 1.5;
+  text-transform: uppercase;
+}
+.qc-role-badge--admin {
+  color: var(--qc-accent);
+  background: var(--qc-accent-soft);
+  border-color: color-mix(in srgb, var(--qc-accent) 40%, transparent);
+}
+.qc-role-badge--manager {
+  color: var(--qc-success);
+  background: color-mix(in srgb, var(--qc-success) 12%, transparent);
+  border-color: color-mix(in srgb, var(--qc-success) 40%, transparent);
+}
+.qc-role-badge--user {
+  color: var(--qc-ink-2, var(--qc-ink));
+  background: color-mix(in srgb, var(--qc-ink) 7%, transparent);
+  border-color: color-mix(in srgb, var(--qc-ink) 18%, transparent);
+}
+
 /* ------------------------------------------------------- sign-in notice */
 
 .auth-notice--warning {

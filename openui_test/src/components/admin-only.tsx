@@ -8,7 +8,7 @@ import { DatasetUpload, isDatasetFile } from "@/components/dataset-upload";
 import { useAsk } from "@/components/tools/shared";
 
 /**
- * Admin-only pages (Data catalog).
+ * Administrator-only pages (Agent connections, Agent map, Integrations).
  * The sidebar hides them for other users and the API returns 403, so this
  * only catches someone opening the route directly.
  */

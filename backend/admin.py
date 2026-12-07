@@ -64,7 +64,7 @@ audit_log = db["audit_log"]
 router = APIRouter(prefix="/api/admin", tags=["admin"])
 
 # analyst = standard user. manager = read-only access to the admin console
-# (overview, users, audit, feedback, agent map) without changing anything.
+# (overview, users, audit, feedback) without changing anything.
 ROLES = ("analyst", "manager", "admin")
 MANAGER_ROLES = frozenset({"manager", "admin"})
 AUDIT_LIMIT = 50
@@ -84,9 +84,9 @@ def require_manager(user=Depends(require_session_user)):
 
 
 def require_member(user=Depends(require_session_user)):
-    """Any signed-in user. The workspace pages (overview, data catalog,
-    prompts, agent map, integrations, projects) are open to everyone;
-    only user-account changes stay behind ``require_admin``."""
+    """Any signed-in user: the user workspace (chat, tools, artifacts, own
+    datasets, prompts). The agent pages (agent map, integrations, agent
+    connections playground) and user-account changes need ``require_admin``."""
     return user
 
 
