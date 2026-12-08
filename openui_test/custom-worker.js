@@ -1,9 +1,11 @@
-// Cloudflare Worker entry: the OpenNext site unchanged, plus a cron job that
-// keeps the Render backend awake. Render's free plan sleeps after ~15 minutes
+// Cloudflare Worker entry: the OpenNext site, plus pre-built pages served
+// straight from static assets, plus a cron job that keeps the Render services
+// awake. Render's free plan sleeps after ~15 minutes
 // without traffic and then takes 30-60 s to start, which shows as
 // "Waking up the server..." in the UI. The cron in wrangler.jsonc calls this
 // every 10 minutes so the first visitor never waits.
 import handler from "./.open-next/worker.js";
+import { securityHeaders } from "./security-headers.mjs";
 
 export { DOQueueHandler, DOShardedTagCache, BucketCachePurge } from "./.open-next/worker.js";
 
@@ -30,8 +32,57 @@ function dropOwnOrigin(request) {
   return new Request(request, { headers });
 }
 
+// Every page of the app is prerendered by `next build`, and
+// scripts/copy-prebuilt-pages.mjs copies that HTML to assets/__pages/. Opening a
+// page returns it from there without starting the Next.js server, whose
+// rendering exceeded the Workers free plan's 10 ms CPU limit ("Worker exceeded
+// CPU time limit", 503). Keep in sync with PAGES in that script.
+const PAGES = new Map([
+  ["/", "home"],
+  ["/login", "login"],
+  ["/signup", "signup"],
+  ["/invite", "invite"],
+  ["/reset-password", "reset-password"],
+  ["/forgot-password", "forgot-password"],
+  ["/verify-email", "verify-email"],
+  ["/auth-error", "auth-error"],
+]);
+// Same rule as src/proxy.ts: only the app itself needs a session cookie.
+const SESSION_COOKIES = ["intentbot.session_token", "__Secure-intentbot.session_token"];
+const PAGE_HEADERS = securityHeaders(false);
+
+function hasSession(request) {
+  const cookie = request.headers.get("cookie") ?? "";
+  return cookie.split(";").some((part) => {
+    const [name, ...value] = part.trim().split("=");
+    return SESSION_COOKIES.includes(name) && value.join("=").length > 0;
+  });
+}
+
+async function prebuiltPage(request, env) {
+  if (request.method !== "GET" || !env.ASSETS) return null;
+  const url = new URL(request.url);
+  const name = PAGES.get(url.pathname);
+  // React Server Component requests (client-side navigation) go to Next.js.
+  if (!name || request.headers.has("rsc") || url.searchParams.has("_rsc")) return null;
+  if (name === "home" && !hasSession(request)) {
+    return Response.redirect(new URL("/login", url), 307);
+  }
+  const asset = await env.ASSETS.fetch(new URL(`/__pages/${name}`, url));
+  if (asset.status !== 200) return null; // not in this build: let Next.js render it
+  const headers = new Headers({
+    "content-type": "text/html; charset=utf-8",
+    // The HTML names this deployment's script files; always check for a newer one.
+    "cache-control": "no-cache",
+  });
+  for (const { key, value } of PAGE_HEADERS) headers.set(key, value);
+  return new Response(asset.body, { status: 200, headers });
+}
+
 const worker = {
-  fetch(request, env, ctx) {
+  async fetch(request, env, ctx) {
+    const page = await prebuiltPage(request, env);
+    if (page) return page;
     return handler.fetch(dropOwnOrigin(request), env, ctx);
   },
 
