@@ -32,7 +32,8 @@
   },
   "vars": {
     // Backend pinged by the keep-warm cron (not a secret).
-    "BACKEND_URL": "https://intentbot-api.onrender.com"
+    "BACKEND_URL": "https://intentbot-api.onrender.com",
+    "AUTH_URL": "https://intentbot-auth.onrender.com"
   },
   "observability": {
     "enabled": true
