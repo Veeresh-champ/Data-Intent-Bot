@@ -17,7 +17,8 @@ import pytest
 
 from backend import (auto_insights, chat_service, data_catalog, lane_planner, monitors, projects, provenance,
                      saved_questions, web_research)
-from backend.auth import create_user, sessions, users
+from backend.auth import users
+from tests.authkit import create_user, sessions
 from backend.db import db
 from backend.openui_engine import web_research_ui
 from tests.conftest import sse_events

@@ -6,21 +6,22 @@ import { FileSpreadsheet, ShieldAlert } from "lucide-react";
 import { BatchUpload } from "@/components/batch-upload";
 import { DatasetUpload, isDatasetFile } from "@/components/dataset-upload";
 import { useAsk } from "@/components/tools/shared";
+import { can, roleLabel, type SessionUser } from "@/lib/api";
 
 /**
- * Administrator-only pages (Agent connections, Agent map, Integrations).
- * The sidebar hides them for other users and the API returns 403, so this
- * only catches someone opening the route directly.
+ * Pages that need a permission (Admin console, Agent connections, Agent map,
+ * Integrations). The sidebar hides them for people without it and the API
+ * answers 403, so this only catches someone opening the route directly.
  */
-export function AdminOnly({ role, children }: { role: string | null; children: React.ReactNode }) {
-  if (role === null) return null; // user still loading
-  if (role !== "admin") {
+export function Restricted({ user, permission, children }: { user: SessionUser | null; permission: string; children: React.ReactNode }) {
+  if (user === null) return null; // still loading
+  if (!can(user, permission)) {
     return (
       <div className="qc-tool-page">
         <div className="qc-tool-page__inner">
           <div className="qc-state" role="alert">
             <ShieldAlert size={18} />
-            <span>This page is for administrators. Ask an admin if you need access.</span>
+            <span>Your role ({roleLabel(user.role)}) doesn&apos;t include this page. Ask an administrator if you need access.</span>
           </div>
         </div>
       </div>
@@ -30,8 +31,8 @@ export function AdminOnly({ role, children }: { role: string | null; children: R
 }
 
 /**
- * Drop Excel/CSV files anywhere on the app to add them as datasets (any
- * signed-in user; uploads are private to them by default). One file opens
+ * Drop Excel/CSV files anywhere on the app to add them as datasets (anyone
+ * who may upload, i.e. not viewers; uploads are private to them by default). One file opens
  * the preview-and-import flow; several files open the batch importer.
  */
 export function ChatFileDrop({ enabled }: { enabled: boolean }) {

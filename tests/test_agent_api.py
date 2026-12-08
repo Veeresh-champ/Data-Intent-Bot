@@ -84,7 +84,7 @@ def test_datasets_lists_fields(app_client, api_key):
 def test_agent_queries_show_only_your_own_calls(logged_in):
     from datetime import datetime, timezone
 
-    me = logged_in.get("/api/auth/me").json()["user"]["username"]
+    me = logged_in.get("/api/session").json()["user"]["username"]
     now = datetime.now(timezone.utc)
     agent_api.LOG.insert_many([
         {"ts": now, "user": me, "agent": "mine", "tool": "ask_data", "status": "answered", "latency_ms": 10},
@@ -188,7 +188,8 @@ def test_internal_logs_are_never_datasets(mongo):
 
 @pytest.fixture()
 def admin_client(app_client, mongo):
-    from backend.auth import create_user, users
+    from backend.auth import users
+    from tests.authkit import create_user
 
     users.delete_many({"username": "pgadmin"})
     create_user("pgadmin", "correct-horse-battery", "PG Admin", role="admin")

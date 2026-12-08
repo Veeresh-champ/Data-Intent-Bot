@@ -20,7 +20,8 @@ import pytest
 
 from backend import (a2a, admin, analytics, data_catalog, explorer, insights, monitors, opportunities, profiling,
                      saved_questions, schema_discovery)
-from backend.auth import create_user, sessions, users
+from backend.auth import users
+from tests.authkit import create_user, sessions
 from backend.db import business_collection_names, db, is_internal_collection
 from backend.openui_engine import LineSanitizer, data_messages, opportunity_messages, web_research_ui
 from backend.schema_discovery import clear_schema_cache

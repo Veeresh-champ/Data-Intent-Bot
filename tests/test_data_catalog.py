@@ -5,7 +5,8 @@ import io
 import pytest
 
 from backend import admin, data_catalog
-from backend.auth import create_user, sessions, users
+from backend.auth import users
+from tests.authkit import create_user, sessions
 from backend.db import business_collection_names, db
 from backend.schema_discovery import get_schema
 

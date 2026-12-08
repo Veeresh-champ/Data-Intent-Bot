@@ -1,6 +1,6 @@
 """Agent map and integrations (administrators only).
 
-Both routes need an administrator's browser session (``require_admin``):
+Both routes need a browser session holding ``agents:read`` / ``integrations:read`` (admin and up):
 they describe the system's internals and are not part of the user workspace. The datasets listed in the map are limited to the
 ones the requesting user may read (``projects.allowed_collections``), so a
 private upload of another user never shows up, not even its name or size.
@@ -18,7 +18,7 @@ switched on.
 from fastapi import APIRouter, Depends
 
 from backend import projects
-from backend.admin import require_admin
+from backend import permissions
 from backend.config import settings
 from backend.data_catalog import uploaded_names
 from backend.db import read_db
@@ -115,7 +115,7 @@ def agent_map(user):
 
 
 @router.get("/agents")
-def get_agents(user=Depends(require_admin)):
+def get_agents(user=Depends(permissions.require("agents:read", session_only=True))):
     return agent_map(user)
 
 
@@ -153,5 +153,5 @@ def integrations():
 
 
 @router.get("/integrations")
-def get_integrations(user=Depends(require_admin)):
+def get_integrations(user=Depends(permissions.require("integrations:read", session_only=True))):
     return integrations()
