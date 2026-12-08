@@ -1,6 +1,6 @@
 """Data catalog admin API: browse collections and add datasets from Excel/CSV.
 
-Any signed-in user drops an ``.xlsx`` or ``.csv`` file, sees a preview of
+Anyone holding ``datasets:create`` (analysts and up) drops an ``.xlsx`` or ``.csv`` file, sees a preview of
 the detected columns and types, and imports it as a new MongoDB collection.
 Every upload is **private** by default (owner and admins only), whoever
 uploads it, administrators included; sharing with everyone is an explicit
@@ -15,6 +15,14 @@ queryable, even when ``QUERYABLE_COLLECTIONS`` restricts the sample data.
     POST   /api/catalog/upload              -> import a file as a collection
     PATCH  /api/catalog/{name}              -> label / description / visibility (owner or admin)
     DELETE /api/catalog/{name}              -> drop an uploaded dataset (owner or admin)
+    GET    /api/catalog/jobs                -> processing history (own; every job for dataset managers)
+    POST   /api/catalog/jobs/{id}/retry     -> run a failed import again from the stored original
+    GET    /api/catalog/{name}/original     -> download the file exactly as it was uploaded
+    GET    /api/catalog/{name}/compare      -> original cells next to the standardized records
+
+Every import keeps the uploaded file unchanged and is tracked as a job with
+timed stages (see ``backend/data_pipeline.py``). The real format is read from
+the file's bytes; PDFs, images and old .xls files are refused, not guessed at.
 
 Uploads can target one project (``project`` form field) and carry tags.
 Every preview includes a data-quality report (empty and sparse columns,
@@ -45,10 +53,11 @@ import re
 import zipfile
 from datetime import date, datetime, time, timedelta, timezone
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile
 from pydantic import BaseModel, Field
 
-from backend.admin import _audit, require_member
+from backend import data_pipeline, permissions
+from backend.admin import _audit
 from backend.config import INTERNAL_COLLECTIONS
 from backend import projects as project_store
 from backend.db import business_collection_names, db, disabled_collections, invalidate_project_cache
@@ -86,6 +95,7 @@ def ensure_indexes():
     datasets.create_index("name", unique=True)
     versions.create_index([("name", 1), ("version", -1)])
     versions.create_index("content_sha256")
+    data_pipeline.ensure_indexes()
     purge_expired()
 
 
@@ -121,7 +131,14 @@ def _remove_dataset(name, invalidate=True):
     db[name].drop()
     db[f"{name}__staging"].drop()
     datasets.delete_one({"name": name})
+    # Stored originals go with the dataset, unless another dataset was loaded from the same file.
+    file_ids = set(versions.distinct("file_id", {"name": name})) | set(
+        data_pipeline.import_jobs.distinct("file_id", {"dataset": name}))
     versions.delete_many({"name": name})
+    data_pipeline.import_jobs.delete_many({"dataset": name})
+    data_pipeline.release_originals(
+        file_ids, lambda file_id: bool(versions.find_one({"file_id": file_id}, {"_id": 1})
+                                       or data_pipeline.import_jobs.find_one({"file_id": file_id}, {"_id": 1})))
     project_store.projects.update_many({}, {"$pull": {"datasets": name}})
     project_store.catalog_meta.delete_one({"_id": name})
     # Orphans: cell-edit history (explorer) and monitors (alerts) on this dataset.
@@ -188,12 +205,9 @@ def _cell_text(value):
 
 
 def _decode(content):
-    for encoding in ("utf-8-sig", "cp1252", "latin-1"):
-        try:
-            return content.decode(encoding)
-        except UnicodeDecodeError:
-            continue
-    raise _bad("bad_file", "The CSV file is not valid text.")
+    """UTF-8, UTF-16 with a byte-order mark (Excel "Unicode text"), or Windows-1252."""
+
+    return data_pipeline.text_of(content)
 
 
 def _read_csv(content):
@@ -546,6 +560,12 @@ def quality_report(columns, grid, derived, skipped=()):
 def parse_upload(filename, content, sheet=None):
     """Turn file bytes into (columns, types, documents, sheet info)."""
 
+    return _standardize(_extract_table(_read_file(filename, content, sheet)))
+
+
+def _read_file(filename, content, sheet=None):
+    """Processing stage: the raw cell grid of the file (or of one worksheet)."""
+
     suffix = ("." + filename.rsplit(".", 1)[-1].lower()) if "." in (filename or "") else ""
     if suffix not in ALLOWED_SUFFIXES:
         if suffix == ".xls":
@@ -563,7 +583,13 @@ def parse_upload(filename, content, sheet=None):
         rows = _read_json(content)
     else:
         rows, sheets, sheet_used = _read_xlsx(content, sheet)
+    return {"rows": rows, "sheets": sheets, "sheet": sheet_used}
 
+
+def _extract_table(raw):
+    """Extracting stage: header and body, empty rows and trailing columns dropped, limits checked."""
+
+    rows = raw["rows"]
     rows = [[_cell_text(c) if not isinstance(c, str) else c.strip() for c in row] for row in rows]
     rows = [row for row in rows if any(cell != "" for cell in row)]
     if len(rows) < 2:
@@ -580,8 +606,17 @@ def parse_upload(filename, content, sheet=None):
     if len(body) > MAX_ROWS:
         raise _bad("too_large", f"Up to {MAX_ROWS:,} rows are supported; this file has more.", 413)
 
-    columns = _headers([header[i] if i < len(header) else "" for i in range(width)])
     grid = [[row[i] if i < len(row) else "" for i in range(width)] for row in body]
+    original = [str(header[i]) if i < len(header) else "" for i in range(width)]
+    return {"header": original, "grid": grid, "sheets": raw["sheets"], "sheet": raw["sheet"]}
+
+
+def _standardize(table):
+    """Standardizing stage: column names, types, numeric/boolean twins, quality report."""
+
+    original, grid = table["header"], table["grid"]
+    width = len(original)
+    columns = _headers(original)
     types = [_infer([row[i] for row in grid]) for i in range(width)]
 
     derived, skipped = _derive(columns, types, grid)
@@ -600,7 +635,6 @@ def parse_upload(filename, content, sheet=None):
                     doc[extra["name"]] = value
             documents.append(doc)
 
-    original = [str(header[i]) if i < len(header) else "" for i in range(width)]
     column_info = [
         {"name": name, "original": orig, "type": kind,
          "filled": sum(1 for row in grid if row[i] != "")}
@@ -614,8 +648,8 @@ def parse_upload(filename, content, sheet=None):
     return {
         "columns": column_info,
         "documents": documents,
-        "sheets": sheets,
-        "sheet": sheet_used,
+        "sheets": table["sheets"],
+        "sheet": table["sheet"],
         "quality": quality,
     }
 
@@ -651,6 +685,9 @@ def _public_meta(doc):
         "temporary": bool(doc.get("temporary")),
         "visibility": doc.get("visibility", "everyone"),
         "expires_at": _iso(doc.get("expires_at")) if doc.get("temporary") else None,
+        "format": doc.get("format"),
+        "version": doc.get("version"),
+        "has_original": doc.get("original_file_id") is not None,
     }
 
 
@@ -684,7 +721,7 @@ def catalog():
 
 
 @router.get("")
-def get_catalog(admin=Depends(require_member)):
+def get_catalog(admin=Depends(permissions.require("datasets:read", session_only=True))):
     """Collections and fields the chatbot can read (PII-masked samples).
 
     Administrators see every collection. Other users see only the datasets in
@@ -695,16 +732,16 @@ def get_catalog(admin=Depends(require_member)):
     full = catalog()
     for item in full["collections"]:
         item["can_manage"] = bool(item["dataset"]) and can_manage(admin, item["dataset"])
-    if admin.get("role") == "admin":
+    if permissions.has(admin, "datasets:manage"):
         return full
     allowed = project_store.allowed_collections(admin)
     return {"collections": [c for c in full["collections"] if c["name"] in allowed]}
 
 
 def can_manage(user, dataset_doc):
-    """Owner or administrator: may replace, append, edit, share or delete."""
+    """May replace, append, edit, share or delete (see ``projects.can_manage_dataset``)."""
 
-    return user.get("role") == "admin" or (dataset_doc or {}).get("uploaded_by") == user.get("username")
+    return project_store.can_manage_dataset(user, dataset_doc)
 
 
 def _can_see(actor, doc):
@@ -743,7 +780,7 @@ async def _read(file: UploadFile):
 async def preview(
     file: UploadFile = File(...),
     sheet: str | None = Form(None),
-    admin=Depends(require_member),
+    admin=Depends(permissions.require("datasets:create", session_only=True)),
 ):
     """Parse the file and show what would be imported, without writing anything."""
 
@@ -801,7 +838,7 @@ async def upload(
     temporary: bool = Form(False),
     visibility: str | None = Form(None),
     allow_duplicate: bool = Form(False),
-    admin=Depends(require_member),
+    admin=Depends(permissions.require("datasets:create", session_only=True)),
 ):
     """Import one file (or sheet) as a queryable collection, optionally into a project.
 
@@ -850,35 +887,89 @@ def find_duplicate(content_sha256, name, mode, actor):
 
 def import_file(filename, content, actor, name=None, label=None, description="", sheet=None,
                 mode="create", project=None, tags="", temporary=False, visibility=None,
-                allow_duplicate=False):
-    """Parse, validate and store one sheet. Shared by the upload API and scripts.
+                allow_duplicate=False, retry_of=None):
+    """Parse, validate and store one sheet. Shared by the upload API, retries and scripts.
 
     Safe by construction: the target project and name are checked before
     anything is written, rows go into a staging collection first, and the
     live collection is swapped in only once every row is stored, so a failed
     import never leaves a half-written or empty dataset behind.
+
+    The uploaded bytes are kept unchanged (``data_pipeline.store_original``)
+    and the run is recorded as a job with a status per stage, so a failure
+    says where it stopped and can be retried.
     """
 
     if mode not in {"create", "replace", "append"}:
         raise _bad("bad_request", "mode must be create, replace or append.")
-    is_admin = actor.get("role") == "admin"
+    if not permissions.has(actor, "datasets:create"):
+        raise _bad("forbidden", "Your role cannot upload datasets.", 403)
     if visibility is not None and visibility not in VISIBILITIES:
         raise _bad("bad_request", "visibility must be private or everyone.")
-    if project and not is_admin:
-        raise _bad("forbidden", "Only administrators can add datasets to a project.", 403)
+    if visibility == "everyone" and not permissions.has(actor, "datasets:share"):
+        raise _bad("forbidden", "Your role cannot share datasets with everyone.", 403)
+    if project and not permissions.has(actor, "projects:manage"):
+        raise _bad("forbidden", "Only data managers and administrators can add datasets to a project.", 403)
     target_project = None
     if project:
         target_project = project_store.projects.find_one({"_id": project}, {"_id": 1, "name": 1})
         if not target_project:
             raise _bad("project_not_found", "The selected project does not exist.", 404)
-    parsed = parse_upload(filename, content, sheet or None)
+    if not content:
+        raise _bad("bad_file", "The file is empty.")
+    if len(content) > MAX_FILE_BYTES:
+        raise _bad("too_large", f"Files up to {MAX_FILE_BYTES // (1024 * 1024)} MB are supported.", 413)
+
+    params = {"name": (name or "").strip().lower() or None, "label": label, "description": description,
+              "sheet": sheet, "mode": mode, "project": project, "tags": tags, "temporary": bool(temporary),
+              "visibility": visibility}
+    file_id, raw_sha = data_pipeline.store_original(filename, content, actor["username"])
+    job = data_pipeline.Job.start(owner=actor["username"], filename=filename, file_id=file_id, sha=raw_sha,
+                                  size=len(content), params=params, retry_of=retry_of)
+    try:
+        result = _run_import(job, filename, content, actor, name=name, label=label, description=description,
+                             sheet=sheet, mode=mode, target_project=target_project, project=project, tags=tags,
+                             temporary=temporary, visibility=visibility, allow_duplicate=allow_duplicate,
+                             file_id=file_id)
+    except BaseException as error:  # noqa: BLE001 - recorded, then re-raised unchanged
+        job.fail(error)
+        _audit(actor, "dataset.import_failed", job.doc.get("dataset") or filename,
+               {"filename": filename, "stage": job.stage_name, "job": job.id,
+                "code": (job.doc.get("error") or {}).get("code")}, outcome="failure")
+        raise
+    job.complete(result["name"], {"rows_imported": result["rows_imported"], "version": result["version"]})
+    result["job_id"] = job.id
+    return result
+
+
+def _run_import(job, filename, content, actor, *, name, label, description, sheet, mode, target_project,
+                project, tags, temporary, visibility, allow_duplicate, file_id):
+    with job.stage("validating"):
+        detected = data_pipeline.detect_format(filename, content)
+        job.set(format=detected["format"])
+    with job.stage("processing"):
+        raw = _read_file(filename, content, sheet or None)
+    with job.stage("extracting"):
+        table = _extract_table(raw)
+    with job.stage("standardizing"):
+        parsed = _standardize(table)
+    with job.stage("saving"):
+        return _save_import(filename, content, actor, parsed, name=name, label=label, description=description,
+                            mode=mode, target_project=target_project, project=project, tags=tags,
+                            temporary=temporary, visibility=visibility, allow_duplicate=allow_duplicate,
+                            file_id=file_id, detected=detected, job=job)
+
+
+def _save_import(filename, content, actor, parsed, *, name, label, description, mode, target_project, project,
+                 tags, temporary, visibility, allow_duplicate, file_id, detected, job):
     name = (name or suggested_name(filename, parsed["sheet"], parsed["sheets"])).strip().lower()
+    job.set(dataset=name)
     _check_name(name, mode, actor)
     existing = datasets.find_one({"name": name})
     if existing and not can_manage(actor, existing):
         # Only reached for a dataset the actor can already see (shared or via a project).
         raise _bad("forbidden", f"'{name}' belongs to another user. Pick another name.", 403)
-    if (not existing and not is_admin
+    if (not existing and not permissions.has(actor, "usage:unlimited")
             and datasets.count_documents({"uploaded_by": actor["username"]}) >= MAX_USER_DATASETS):
         raise _bad("quota", f"You can keep up to {MAX_USER_DATASETS} datasets. Delete one first.", 409)
     if visibility is None:
@@ -933,6 +1024,9 @@ def import_file(filename, content, actor, name=None, label=None, description="",
                 "visibility": visibility,
                 "version": version,
                 "content_sha256": sha,
+                "original_file_id": file_id,
+                "format": detected["format"],
+                "last_job": job.id,
             },
             "$setOnInsert": {"name": name, "created_at": now},
         },
@@ -954,6 +1048,7 @@ def import_file(filename, content, actor, name=None, label=None, description="",
         "filename": filename, "sheet": parsed["sheet"], "rows_imported": len(documents), "rows_total": total,
         "columns": [{"name": c["name"], "type": c["type"]} for c in parsed["columns"]],
         "imported_by": actor["username"], "imported_at": now,
+        "file_id": file_id, "format": detected["format"], "job_id": job.id,
     })
     _audit(actor, "dataset.upload", name,
            {"filename": filename, "sheet": parsed["sheet"], "rows": len(documents), "mode": mode,
@@ -973,6 +1068,141 @@ def import_file(filename, content, actor, name=None, label=None, description="",
         "visibility": visibility,
         "version": version,
         "content_sha256": sha,
+        "format": detected["format"],
+    }
+
+
+# --------------------------------------------------
+# Processing jobs, originals, original vs standardized
+# --------------------------------------------------
+
+def _job_query(user, dataset=None, status=None):
+    query = {} if permissions.has(user, "datasets:manage") else {"owner": user["username"]}
+    if dataset:
+        query["dataset"] = str(dataset)[:60]
+    if status:
+        if status not in data_pipeline.STATUSES:
+            raise _bad("bad_request", "Unknown status.")
+        query["status"] = status
+    return query
+
+
+@router.get("/jobs")
+def list_jobs(dataset: str | None = None, status: str | None = None, limit: int = 30,
+              user=Depends(permissions.require("datasets:create", session_only=True))):
+    """Recent imports: own jobs, or every job for people who manage all datasets."""
+
+    limit = max(1, min(100, limit))
+    cursor = data_pipeline.import_jobs.find(_job_query(user, dataset, status)).sort("created_at", -1).limit(limit)
+    return {"jobs": [data_pipeline.public_job(doc) for doc in cursor],
+            "statuses": [{"id": s, "label": data_pipeline.STAGE_LABELS[s]} for s in data_pipeline.STATUSES]}
+
+
+class RetryOptions(BaseModel):
+    allow_duplicate: bool = False
+
+
+@router.post("/jobs/{job_id}/retry", status_code=201)
+def retry_job(job_id: str, payload: RetryOptions | None = None,
+              user=Depends(permissions.require("datasets:create", session_only=True))):
+    """Run a failed import again, from the original file stored when it was uploaded."""
+
+    job = data_pipeline.import_jobs.find_one({"_id": str(job_id)[:64], **_job_query(user)})
+    if not job:
+        raise _bad("not_found", "Import not found.", 404)
+    if job.get("status") != "failed":
+        raise _bad("not_failed", "Only a failed import can be retried.", 409)
+    if job.get("retried_by"):
+        raise _bad("already_retried", "This import was already retried. Retry the newest attempt instead.", 409)
+    content = data_pipeline.read_original(job.get("file_id"))
+    if content is None:
+        raise _bad("original_missing", "The original file is no longer stored. Upload it again.", 410)
+    params = job.get("params") or {}
+    purge_expired()
+    try:
+        result = import_file(job.get("filename") or "upload", content, actor=user, name=params.get("name"),
+                             label=params.get("label"), description=params.get("description") or "",
+                             sheet=params.get("sheet"), mode=params.get("mode") or "create",
+                             project=params.get("project"), tags=params.get("tags") or "",
+                             temporary=bool(params.get("temporary")), visibility=params.get("visibility"),
+                             allow_duplicate=bool(payload and payload.allow_duplicate), retry_of=job["_id"])
+    finally:
+        newest = data_pipeline.import_jobs.find_one({"retry_of": job["_id"]}, {"_id": 1}, sort=[("created_at", -1)])
+        if newest:
+            data_pipeline.import_jobs.update_one({"_id": job["_id"]}, {"$set": {"retried_by": newest["_id"]}})
+    _audit(user, "dataset.import_retry", result["name"], {"job": job["_id"], "new_job": result.get("job_id")})
+    return result
+
+
+def _readable(name, user):
+    doc = datasets.find_one({"name": name})
+    if not doc or not _can_see(user, doc):
+        raise _bad("not_found", "Dataset not found.", 404)
+    return doc
+
+
+@router.get("/{name}/original")
+def download_original(name: str, version: int | None = None,
+                      user=Depends(permissions.require("datasets:read", session_only=True))):
+    """The uploaded file, byte for byte (current version unless ``version`` is given)."""
+
+    doc = _readable(name, user)
+    if not (can_manage(user, doc) or permissions.has(user, "exports:create")):
+        raise permissions.forbidden("Your role cannot download files.")
+    file_id = doc.get("original_file_id")
+    if version is not None:
+        record = versions.find_one({"name": name, "version": int(version)}, {"file_id": 1})
+        file_id = (record or {}).get("file_id")
+    content = data_pipeline.read_original(file_id) if file_id is not None else None
+    if content is None:
+        raise _bad("original_missing", "No original file is stored for this version (it was imported before "
+                                       "originals were kept).", 404)
+    info = data_pipeline.original_info(file_id) or {}
+    filename = re.sub(r'[^A-Za-z0-9._ -]', "_", info.get("filename") or doc.get("filename") or f"{name}.dat")[:120]
+    fmt = doc.get("format") if version is None else None
+    _audit(user, "dataset.export", name, {"original": True, "version": version or doc.get("version"),
+                                          "bytes": len(content)})
+    return Response(content, media_type=data_pipeline.MIME.get(fmt or "", "application/octet-stream"),
+                    headers={"Content-Disposition": f'attachment; filename="{filename}"',
+                             "X-Content-Type-Options": "nosniff"})
+
+
+COMPARE_ROWS = 25
+
+
+@router.get("/{name}/compare")
+def compare(name: str, rows: int = 10, user=Depends(permissions.require("datasets:read", session_only=True))):
+    """The first rows of the original file next to the same rows as stored (standardized).
+
+    Original cells are shown as written in the file; the standardized side is
+    what the chatbot queries: cleaned column names, typed values and the
+    derived ``_num`` / ``_flag`` columns. Personal data is masked on both sides.
+    """
+
+    doc = _readable(name, user)
+    rows = max(1, min(COMPARE_ROWS, rows))
+    original = None
+    content = data_pipeline.read_original(doc["original_file_id"]) if doc.get("original_file_id") is not None else None
+    if content is not None:
+        table = _extract_table(_read_file(doc.get("filename") or "", content, doc.get("sheet")))
+        original = {
+            "columns": table["header"],
+            "rows": redact_pii([dict(zip(table["header"], row)) for row in table["grid"][:rows]]),
+            "row_count": len(table["grid"]),
+            "filename": doc.get("filename"),
+            "sheet": doc.get("sheet"),
+            "format": doc.get("format"),
+        }
+    columns = doc.get("columns") or []
+    stored = list(db[name].find({}, {"_id": 0}).limit(rows))
+    return {
+        "name": name,
+        "label": doc.get("label"),
+        "version": doc.get("version"),
+        # Appending adds rows from other files: the first rows are then not all from this file.
+        "appended": versions.count_documents({"name": name, "mode": "append"}) > 0,
+        "original": original,
+        "standardized": {"columns": columns, "rows": redact_pii(stored), "row_count": doc.get("rows")},
     }
 
 
@@ -996,9 +1226,11 @@ def _uploaded(name, user=None):
 
 
 @router.patch("/{name}")
-def update_dataset(name: str, payload: DatasetPatch, admin=Depends(require_member)):
-    _uploaded(name, admin)
+def update_dataset(name: str, payload: DatasetPatch, admin=Depends(permissions.require("datasets:update", session_only=True))):
+    current = _uploaded(name, admin)
     changes = {key: value.strip() for key, value in payload.model_dump(exclude_none=True).items()}
+    if changes.get("visibility") == "everyone" and current.get("visibility") != "everyone":
+        permissions.check(admin, "datasets:share", "Your role cannot share datasets with everyone.")
     if changes:
         datasets.update_one({"name": name}, {"$set": changes})
         if "visibility" in changes:
@@ -1009,7 +1241,7 @@ def update_dataset(name: str, payload: DatasetPatch, admin=Depends(require_membe
 
 
 @router.post("/{name}/keep")
-def keep_dataset(name: str, admin=Depends(require_member)):
+def keep_dataset(name: str, admin=Depends(permissions.require("datasets:update", session_only=True))):
     """Turn a "use without saving" upload into a saved dataset."""
 
     _uploaded(name, admin)
@@ -1019,7 +1251,7 @@ def keep_dataset(name: str, admin=Depends(require_member)):
 
 
 @router.get("/{name}/versions")
-def dataset_versions(name: str, user=Depends(require_member)):
+def dataset_versions(name: str, user=Depends(permissions.require("datasets:read", session_only=True))):
     """Import history of one dataset: every version, file, sheet, rows and who loaded it."""
 
     doc = datasets.find_one({"name": name})
@@ -1030,13 +1262,15 @@ def dataset_versions(name: str, user=Depends(require_member)):
         v["imported_at"] = _iso(v.get("imported_at"))
         v["content_sha256"] = (v.get("content_sha256") or "")[:16]
         v["columns"] = len(v.get("columns") or [])
+        # The stored original is reached through /original?version=N, never by its internal id.
+        v["has_original"] = v.pop("file_id", None) is not None
         history.append(v)
     return {"name": name, "label": doc.get("label"), "current_version": doc.get("version") or 1,
             "versions": history}
 
 
 @router.delete("/{name}")
-def delete_dataset(name: str, admin=Depends(require_member)):
+def delete_dataset(name: str, admin=Depends(permissions.require("datasets:delete", session_only=True))):
     doc = _uploaded(name, admin)
     _remove_dataset(name)
     _audit(admin, "dataset.delete", name, {"rows": doc.get("rows"), "filename": doc.get("filename")})

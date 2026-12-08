@@ -24,7 +24,7 @@ import { OpportunitiesPage } from "@/components/tools/opportunities-page";
 import { QueryableAssistantMessage } from "@/components/assistant-message";
 import { renderSidebar, SettingsButton, TOOL_ROUTES } from "@/components/app-sidebar";
 import { artifactRenderers as queryRenderers } from "@/components/query-inspector";
-import { AdminOnly, ChatFileDrop } from "@/components/admin-only";
+import { ChatFileDrop, Restricted } from "@/components/admin-only";
 import { AdminPage } from "@/components/tools/admin-page";
 import { AgentMapPage } from "@/components/tools/agent-map-page";
 import { IntegrationsPage } from "@/components/tools/integrations-page";
@@ -40,7 +40,8 @@ import { SettingsPage } from "@/components/tools/settings-page";
 import { Backdrop } from "@/components/backdrop";
 import { VoiceDock } from "@/components/voice-dock";
 import { useLocalStorage } from "@/lib/use-browser";
-import { authFetch, fetchCurrentUser, logout, type SessionUser } from "@/lib/api";
+import { authFetch, can, fetchCurrentUser, logout, type SessionUser } from "@/lib/api";
+import { SessionProvider } from "@/lib/session";
 import { artifactStorage } from "@/lib/artifact-storage";
 import { queryableDarkTheme, queryableLightTheme } from "@/lib/theme";
 import { LIST_EVENT } from "@/lib/project";
@@ -232,6 +233,7 @@ export default function CloudChat() {
   );
 
   return (
+    <SessionProvider value={user}>
     <div className="qc-app" data-theme={mode}>
       <Backdrop />
       <div className="qc-interface">
@@ -276,22 +278,22 @@ export default function CloudChat() {
             <GeoExplorerPage />
           </AgentInterface.Route>
           <AgentInterface.Route path={TOOL_ROUTES.catalog}>
-            <CatalogPage isAdmin={user?.role === "admin"} />
+            <CatalogPage isAdmin={can(user, "projects:manage")} />
           </AgentInterface.Route>
           <AgentInterface.Route path={TOOL_ROUTES.prompts}>
             <PromptsPage />
           </AgentInterface.Route>
           <AgentInterface.Route path={TOOL_ROUTES.agents}>
-            <AdminOnly role={user?.role ?? null}><AgentMapPage /></AdminOnly>
+            <Restricted user={user} permission="agents:read"><AgentMapPage /></Restricted>
           </AgentInterface.Route>
           <AgentInterface.Route path={TOOL_ROUTES.connections}>
-            <AdminOnly role={user?.role ?? null}><AgentConnectionsPage /></AdminOnly>
+            <Restricted user={user} permission="integrations:manage"><AgentConnectionsPage /></Restricted>
           </AgentInterface.Route>
           <AgentInterface.Route path={TOOL_ROUTES.integrations}>
-            <AdminOnly role={user?.role ?? null}><IntegrationsPage /></AdminOnly>
+            <Restricted user={user} permission="integrations:read"><IntegrationsPage /></Restricted>
           </AgentInterface.Route>
           <AgentInterface.Route path={TOOL_ROUTES.admin}>
-            <AdminPage isAdmin={user?.role === "admin" || user?.role === "manager"} canManageUsers={user?.role === "admin"} />
+            <Restricted user={user} permission="users:read"><AdminPage /></Restricted>
           </AgentInterface.Route>
           <AgentInterface.Route path={TOOL_ROUTES.settings}>
             <SettingsPage
@@ -324,9 +326,10 @@ export default function CloudChat() {
           />
 
           <VoiceDock />
-          <ChatFileDrop enabled={Boolean(user)} />
+          <ChatFileDrop enabled={can(user, "datasets:create")} />
         </AgentInterface>
       </div>
     </div>
+    </SessionProvider>
   );
 }

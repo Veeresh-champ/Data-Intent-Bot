@@ -12,7 +12,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from backend import projects
-from backend.admin import require_member
+from backend import permissions
 from backend.auth import require_user
 from backend.config import settings
 from backend.db import db, read_db
@@ -97,7 +97,7 @@ def suggestions(user=Depends(require_user)):
 
 
 @router.post("", status_code=201)
-def save_question(payload: SavedIn, user=Depends(require_member)):
+def save_question(payload: SavedIn, user=Depends(permissions.require("saved_questions:manage", session_only=True))):
     try:
         question = check_question(payload.question)
     except GuardrailViolation as violation:
@@ -115,7 +115,7 @@ def save_question(payload: SavedIn, user=Depends(require_member)):
 
 
 @router.delete("/{item_id}")
-def delete_saved(item_id: str, user=Depends(require_member)):
+def delete_saved(item_id: str, user=Depends(permissions.require("saved_questions:manage", session_only=True))):
     result = saved.delete_one({"_id": item_id, "owner": user["username"]})
     if not result.deleted_count:
         raise HTTPException(status_code=404, detail={"code": "not_found", "message": "Saved question not found."})

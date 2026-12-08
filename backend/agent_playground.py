@@ -22,7 +22,9 @@ from pydantic import BaseModel, Field
 
 from backend import personal_agent
 from backend.a2a import agent_card
-from backend.admin import require_admin
+from backend import permissions
+
+require_admin = permissions.require("integrations:manage", session_only=True)
 from backend.config import settings
 from backend.db import ping
 

@@ -1,8 +1,8 @@
 import type { NextConfig } from "next";
 
 // The browser only ever talks to this Next.js origin. Every /api/* call is
-// forwarded to the FastAPI backend, which owns authentication, routing,
-// MongoDB access and all API keys.
+// forwarded to the FastAPI backend (routing, MongoDB access, all API keys) or,
+// for /api/auth/*, to the Better Auth service.
 // Values pasted into a dashboard (Cloudflare, Render) often carry a stray space,
 // quotes or a trailing slash; Next.js rejects a rewrite whose destination does
 // not start with http(s)://, so the whole build fails. Clean them first.
@@ -16,10 +16,10 @@ function serviceUrl(name: string, fallback?: string): string | undefined {
 }
 
 const BACKEND_URL = serviceUrl("BACKEND_URL", "http://127.0.0.1:8000");
-// Better Auth service (auth-service/). When set, /api/auth/* (sign-in,
-// sign-out, invite and password links) goes there instead of the backend,
-// on the same origin so its session cookie is first-party.
-const AUTH_URL = serviceUrl("AUTH_URL");
+// Better Auth service (auth-service/). /api/auth/* (sign-in, sign-out, email
+// verification, password reset, Google sign-in, invite links) goes there, on
+// the same origin so its session cookie is first-party.
+const AUTH_URL = serviceUrl("AUTH_URL", "http://127.0.0.1:4000");
 const isDev = process.env.NODE_ENV !== "production";
 
 // Content-Security-Policy. Everything is served from this origin (API calls
@@ -64,7 +64,7 @@ const nextConfig: NextConfig = {
   async rewrites() {
     return [
       // Must come before the catch-all /api rule: the first match wins.
-      ...(AUTH_URL ? [{ source: "/api/auth/:path*", destination: `${AUTH_URL}/api/auth/:path*` }] : []),
+      { source: "/api/auth/:path*", destination: `${AUTH_URL}/api/auth/:path*` },
       { source: "/api/:path*", destination: `${BACKEND_URL}/api/:path*` },
       // A2A discovery and endpoint, so outside agents can use the public web address.
       { source: "/.well-known/agent-card.json", destination: `${BACKEND_URL}/.well-known/agent-card.json` },

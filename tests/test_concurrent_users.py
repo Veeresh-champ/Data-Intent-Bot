@@ -13,7 +13,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 from backend import data_catalog, schema_discovery, threads
-from backend.auth import create_user, sessions, users
+from backend.auth import users
+from tests.authkit import create_user, sessions
 from backend.db import business_collection_names, db, project_scope
 
 PEOPLE = {

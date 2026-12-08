@@ -185,7 +185,7 @@ test("internal endpoints need the shared secret", async () => {
 });
 
 test("admin: invites, roles, ban, sessions, reset link; non-admin is refused", async () => {
-  const created = await call("/internal/invites", { method: "POST", cookie: adminCookie, internal: true, body: { name: "Manager M", role: "manager" } });
+  const created = await call("/internal/invites", { method: "POST", cookie: adminCookie, internal: true, body: { name: "Manager M", role: "data_manager" } });
   assert.equal(created.status, 201);
   const invite = await created.json();
   const listed = await (await call("/internal/invites", { cookie: adminCookie, internal: true })).json();
@@ -196,7 +196,7 @@ test("admin: invites, roles, ban, sessions, reset link; non-admin is refused", a
   });
   const managerCookie = cookieFrom(accept);
   const managerSession = await (await call("/internal/session", { cookie: managerCookie, internal: true })).json();
-  assert.equal(managerSession.user.role, "manager");
+  assert.equal(managerSession.user.role, "data_manager");
 
   // Managers may list but not change anything.
   assert.equal((await call("/internal/users", { cookie: managerCookie, internal: true })).status, 200);

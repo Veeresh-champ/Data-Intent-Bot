@@ -69,6 +69,9 @@ export function loadConfig() {
     internalSecret,
     mongodbUri: required("MONGODB_URI"),
     authDb,
+    // The backend's database. When set, a password reset here also revokes
+    // the person's personal API keys there (app_api_keys).
+    appDb,
     // The browser reaches this service through the frontend's /api/auth/* proxy,
     // so the public base URL is the frontend's own origin.
     frontendUrl,
@@ -83,27 +86,51 @@ export function loadConfig() {
     social: socialConfig(),
     // PASSKEYS=true: "Sign in with a passkey" and Settings -> Passkeys. Off by default.
     passkeys: ["1", "true", "yes", "on"].includes(String(process.env.PASSKEYS ?? "").trim().toLowerCase()),
-    // EMAIL_CODE_SIGNIN=true: every email + password sign-in also needs a
-    // 6-digit code sent to that email address (needs SMTP_* in production).
-    emailCode: ["1", "true", "yes", "on"].includes(String(process.env.EMAIL_CODE_SIGNIN ?? "").trim().toLowerCase()),
-    // EMAIL_CODE_REQUIRED=true: a password sign-in ALSO needs the emailed code.
-    // false (default): people choose either the password or the emailed code;
-    // a password sign-in alone is enough (unless they set up an authenticator app).
-    emailCodeRequired: ["1", "true", "yes", "on"].includes(String(process.env.EMAIL_CODE_REQUIRED ?? "").trim().toLowerCase()),
-    emailCodeMinutes: 10,
     smtp: smtpConfig(),
     // SELF_SIGNUP=true: anyone may create an account (email + password or
     // single sign-on) and starts as a standard user with an empty workspace.
     // false (default): accounts only come from admin invite links.
     selfSignup: ["1", "true", "yes", "on"].includes(String(process.env.SELF_SIGNUP ?? "").trim().toLowerCase()),
+    // Minutes an emailed verification or password-reset link stays valid.
+    verificationMinutes: int("VERIFICATION_LINK_MINUTES", 60),
+    passwordResetMinutes: int("PASSWORD_RESET_MINUTES", 30),
   };
-  if (config.emailCode && !config.smtp && process.env.NODE_ENV === "production") {
-    throw new Error("EMAIL_CODE_SIGNIN=true needs SMTP_HOST, SMTP_USER and SMTP_PASS to send the codes.");
+  // Emailed links (verify your address, forgot password, invitations) need a
+  // way to send mail. Outside production, without SMTP, they are printed in
+  // this service's console so the flows can be tried locally.
+  config.emailLinks = Boolean(config.smtp) || process.env.NODE_ENV !== "production";
+  // EMAIL_VERIFICATION=true: a password sign-in is refused until the person has
+  // clicked the link sent to their address. Default: on when SMTP is configured.
+  const verification = String(process.env.EMAIL_VERIFICATION ?? "").trim().toLowerCase();
+  config.emailVerification = verification
+    ? ["1", "true", "yes", "on"].includes(verification)
+    : Boolean(config.smtp);
+  // Set by the operator (true) or only implied by SMTP being configured (false).
+  config.emailVerificationExplicit = Boolean(verification);
+  if (config.emailVerification && !config.emailLinks) {
+    throw new Error("EMAIL_VERIFICATION=true needs SMTP_HOST, SMTP_USER and SMTP_PASS to send the links.");
   }
   return config;
 }
 
-export const ROLES = ["admin", "manager", "analyst"];
+// Lowest to highest. What a role may do in the application is decided by the
+// backend (backend/permissions.py); this service stores the role and enforces
+// who may assign it. Keep the names in step with ROLES there (a backend test checks).
+export const ROLES = ["viewer", "analyst", "data_manager", "admin", "super_admin"];
+export const DEFAULT_ROLE = "analyst";
+// Roles renamed by the five-role model; stored values are migrated at start.
+export const LEGACY_ROLES = { manager: "data_manager" };
+// May read the admin console (people, invites, sign-in activity).
+export const CONSOLE_ROLES = ["data_manager", "admin", "super_admin"];
+// May invite, change, suspend and reset accounts below admin.
+export const ADMIN_ROLES = ["admin", "super_admin"];
+// Administrators: only a super admin may create, change, suspend or reset them.
+export const PRIVILEGED_ROLES = ["admin", "super_admin"];
+
+export function normalizeRole(role) {
+  const name = LEGACY_ROLES[role] ?? role;
+  return ROLES.includes(name) ? name : "viewer";
+}
 export const COOKIE_PREFIX = "intentbot";
 export const MIN_PASSWORD = 10;
 export const MAX_PASSWORD = 128;

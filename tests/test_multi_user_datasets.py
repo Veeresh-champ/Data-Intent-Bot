@@ -5,7 +5,8 @@ import io
 import pytest
 
 from backend import admin, data_catalog, projects
-from backend.auth import create_user, sessions, users
+from backend.auth import users
+from tests.authkit import create_user, sessions
 from backend.db import db
 
 CSV = b"Region,Units\nNorth,10\nSouth,7\n"
