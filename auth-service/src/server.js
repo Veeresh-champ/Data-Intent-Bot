@@ -17,7 +17,7 @@ import { MongoClient } from "mongodb";
 
 import { createAuth, enabledProviders } from "./auth.js";
 import { ADMIN_ROLES, CONSOLE_ROLES, LEGACY_ROLES, loadConfig, normalizeRole, PRIVILEGED_ROLES, ROLES } from "./config.js";
-import { checkSmtp, createMailer } from "./mailer.js";
+import { checkBrevo, checkSmtp, createMailer } from "./mailer.js";
 import { cleanName, Onboarding, OnboardingError, validateEmail, validatePassword } from "./onboarding.js";
 
 const MAX_BODY = 64 * 1024;
@@ -586,20 +586,21 @@ export async function createApp(baseConfig = loadConfig()) {
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
   const config = loadConfig();
-  const smtpProblem = config.smtp ? await checkSmtp(config.smtp) : null;
+  const mailVia = config.brevo ? "Brevo" : "SMTP";
+  const smtpProblem = config.brevo ? await checkBrevo(config.brevo) : config.smtp ? await checkSmtp(config.smtp) : null;
   if (smtpProblem) {
     if (config.emailVerification && config.emailVerificationExplicit) {
       // The operator asked for verification: keep it, and say loudly why links don't arrive.
-      console.warn(`[email] SMTP login failed (${smtpProblem}). EMAIL_VERIFICATION=true, so new addresses cannot be confirmed until SMTP_* is fixed.`);
+      console.warn(`[email] ${mailVia} check failed (${smtpProblem}). EMAIL_VERIFICATION=true, so new addresses cannot be confirmed until the email settings are fixed.`);
     } else {
       // Mail cannot be sent: don't offer flows that depend on it, so nobody waits for a link
       // that never comes. Administrators can still issue password links (Admin console).
       config.emailVerification = false;
       config.emailLinks = false;
-      console.warn(`[email] SMTP login failed (${smtpProblem}).`);
-      console.warn("[email] Email verification and \"Forgot password?\" emails are off until SMTP_* is fixed in auth-service/.env and the service restarts.");
+      console.warn(`[email] ${mailVia} check failed (${smtpProblem}).`);
+      console.warn("[email] Email verification and \"Forgot password?\" emails are off until the email settings are fixed and the service restarts.");
     }
-  }
+  } else if (config.brevo || config.smtp) console.log(`[email] sending through ${mailVia}`);
   const app = await createApp(config);
   app.server.listen(config.port, config.host, () => {
     console.log(`auth-service listening on http://${config.host}:${config.port}`);

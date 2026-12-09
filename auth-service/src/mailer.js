@@ -1,7 +1,9 @@
-// Outgoing email (SMTP, e.g. Gmail with an app password): the links for
-// verifying an address, resetting a password and accepting an invite.
+// Outgoing email: the links for verifying an address, resetting a password and
+// accepting an invite. Sent through Brevo's HTTPS API when BREVO_API_KEY is set
+// (works on hosts that block SMTP, like Render's free plan), otherwise SMTP
+// (e.g. Gmail with an app password).
 //
-// Without SMTP settings, and only outside production, the link is
+// Without either, and only outside production, the link is
 // printed in this service's console so local testing works. In production a
 // missing SMTP configuration turns the emailed links off (see loadConfig).
 // Credentials stay in this process; nothing here is ever sent to a browser.
@@ -37,6 +39,42 @@ export async function checkSmtp(smtp) {
     return error?.message?.split("\n")[0] || String(error);
   } finally {
     transport.close();
+  }
+}
+
+const BREVO_API = "https://api.brevo.com/v3";
+
+function brevoHeaders(brevo) {
+  return { "api-key": brevo.apiKey, accept: "application/json", "content-type": "application/json" };
+}
+
+// Checks the Brevo key once (sends nothing). Returns null when it works, otherwise the reason.
+export async function checkBrevo(brevo, fetchImpl = fetch) {
+  try {
+    const response = await fetchImpl(`${BREVO_API}/account`, { headers: brevoHeaders(brevo), signal: AbortSignal.timeout(10_000) });
+    return response.ok ? null : `Brevo answered ${response.status} (check BREVO_API_KEY)`;
+  } catch (error) {
+    return error?.message || String(error);
+  }
+}
+
+/** Send one email through Brevo. Throws when Brevo refuses it. */
+export async function sendWithBrevo(brevo, { to, name, subject, text, html }, fetchImpl = fetch) {
+  const response = await fetchImpl(`${BREVO_API}/smtp/email`, {
+    method: "POST",
+    headers: brevoHeaders(brevo),
+    body: JSON.stringify({
+      sender: brevo.from,
+      to: [name ? { email: to, name } : { email: to }],
+      subject,
+      textContent: text,
+      htmlContent: html,
+    }),
+    signal: AbortSignal.timeout(15_000),
+  });
+  if (!response.ok) {
+    const detail = await response.text().catch(() => "");
+    throw new Error(`Brevo refused the email (${response.status}): ${detail.slice(0, 200)}`);
   }
 }
 
@@ -94,17 +132,21 @@ export function linkEmail({ kind, name, url, minutes }) {
 
 /** `{ link }`: send one of the link emails above. */
 export function createMailer(config) {
-  const smtp = config.smtp;
-  const transport = smtp ? transportFor(smtp) : null;
+  const { brevo, smtp } = config;
+  const transport = !brevo && smtp ? transportFor(smtp) : null;
 
   const link = config.sendLink // tests inject a fake
-    ?? (transport
+    ?? (brevo
+      ? async (message) => {
+        await sendWithBrevo(brevo, { to: message.to, name: message.name, ...linkEmail(message) }, config.fetch);
+      }
+      : transport
       ? async (message) => {
         const { subject, text, html } = linkEmail(message);
         await transport.sendMail({ from: smtp.from, to: message.to, subject, text, html });
       }
       : async ({ kind, to, url }) => {
-        console.log(`[dev email] ${kind} link for ${to}: ${url}  (set SMTP_* in auth-service/.env to send real emails)`);
+        console.log(`[dev email] ${kind} link for ${to}: ${url}  (set BREVO_API_KEY or SMTP_* in auth-service/.env to send real emails)`);
       });
 
   return { link };

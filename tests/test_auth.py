@@ -56,7 +56,7 @@ def test_cross_site_writes_are_blocked(logged_in):
 
 
 def test_session_config_is_public(app_client):
-    assert app_client.get("/api/session/config").json() == {"provider": "better_auth", "signup_enabled": False}
+    assert app_client.get("/api/session/config").json() == {"provider": "better_auth"}
 
 
 def test_backend_has_no_sign_in_of_its_own():

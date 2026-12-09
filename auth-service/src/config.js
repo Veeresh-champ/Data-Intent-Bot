@@ -46,6 +46,26 @@ function smtpConfig() {
   };
 }
 
+// Brevo (https://www.brevo.com): email sent over HTTPS, for hosts that block
+// SMTP (Render's free plan does). MAIL_FROM must be a sender verified in Brevo.
+function brevoConfig() {
+  const apiKey = process.env.BREVO_API_KEY?.trim();
+  if (!apiKey) return null;
+  const from = parseSender(process.env.MAIL_FROM);
+  if (!from) {
+    throw new Error("BREVO_API_KEY needs MAIL_FROM, a sender verified in Brevo, e.g. Intent Bot <you@gmail.com>");
+  }
+  return { apiKey, from };
+}
+
+/** "Name <a@b.c>" or "a@b.c" -> { name, email }, or null. */
+export function parseSender(value) {
+  const text = String(value ?? "").trim();
+  const match = text.match(/^(?:"?([^"<]*?)"?\s*)?<([^<>\s]+@[^<>\s]+)>$/) ?? text.match(/^()([^<>\s]+@[^<>\s]+)$/);
+  if (!match) return null;
+  return { name: match[1]?.trim() || "Intent Bot", email: match[2] };
+}
+
 export function loadConfig() {
   const secret = required("BETTER_AUTH_SECRET");
   if (secret.length < 32) {
@@ -87,6 +107,8 @@ export function loadConfig() {
     // PASSKEYS=true: "Sign in with a passkey" and Settings -> Passkeys. Off by default.
     passkeys: ["1", "true", "yes", "on"].includes(String(process.env.PASSKEYS ?? "").trim().toLowerCase()),
     smtp: smtpConfig(),
+    // Preferred over SMTP when both are set.
+    brevo: brevoConfig(),
     // SELF_SIGNUP=true: anyone may create an account (email + password or
     // single sign-on) and starts as a standard user with an empty workspace.
     // false (default): accounts only come from admin invite links.
@@ -98,17 +120,18 @@ export function loadConfig() {
   // Emailed links (verify your address, forgot password, invitations) need a
   // way to send mail. Outside production, without SMTP, they are printed in
   // this service's console so the flows can be tried locally.
-  config.emailLinks = Boolean(config.smtp) || process.env.NODE_ENV !== "production";
+  const canSend = Boolean(config.brevo || config.smtp);
+  config.emailLinks = canSend || process.env.NODE_ENV !== "production";
   // EMAIL_VERIFICATION=true: a password sign-in is refused until the person has
   // clicked the link sent to their address. Default: on when SMTP is configured.
   const verification = String(process.env.EMAIL_VERIFICATION ?? "").trim().toLowerCase();
   config.emailVerification = verification
     ? ["1", "true", "yes", "on"].includes(verification)
-    : Boolean(config.smtp);
+    : canSend;
   // Set by the operator (true) or only implied by SMTP being configured (false).
   config.emailVerificationExplicit = Boolean(verification);
   if (config.emailVerification && !config.emailLinks) {
-    throw new Error("EMAIL_VERIFICATION=true needs SMTP_HOST, SMTP_USER and SMTP_PASS to send the links.");
+    throw new Error("EMAIL_VERIFICATION=true needs BREVO_API_KEY + MAIL_FROM, or SMTP_HOST, SMTP_USER and SMTP_PASS, to send the links.");
   }
   return config;
 }

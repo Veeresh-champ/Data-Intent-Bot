@@ -1,7 +1,7 @@
 """Who is calling: the signed-in person, or the owner of a personal API key.
 
-Sign-in, passwords, sessions, email verification, Google sign-in and
-multi-factor authentication are handled entirely by the Better Auth service
+Sign-in, passwords, sessions, email verification and Google sign-in are
+handled entirely by the Better Auth service
 (``auth-service/``). This module never sees a password and stores none:
 
 * Browser requests carry the Better Auth session cookie. ``backend.better_auth``
@@ -125,9 +125,13 @@ def require_user(request: Request):
 
 @session_router.get("/config")
 def session_config():
-    """Public: the sign-in system in use (the sign-in page asks the auth service for the rest)."""
+    """Public: the sign-in system in use.
 
-    return {"provider": "better_auth", "signup_enabled": False}
+    Whether sign-up, Google or emailed links are offered is answered by the
+    auth service itself (GET /api/auth/onboarding/providers).
+    """
+
+    return {"provider": "better_auth"}
 
 
 @session_router.get("")

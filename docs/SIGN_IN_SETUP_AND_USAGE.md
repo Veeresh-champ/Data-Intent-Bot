@@ -6,7 +6,7 @@ service in `auth-service/`. It follows the standard Better Auth flows and nothin
 | Method | What the person does | When it is available |
 |---|---|---|
 | **Email + password** | types their email and password | always |
-| **Email verification** | clicks the link emailed to a new address before the first sign-in | `EMAIL_VERIFICATION=true` (default when `SMTP_*` is set) |
+| **Email verification** | clicks the link emailed to a new address before the first sign-in | `EMAIL_VERIFICATION=true` (default when `BREVO_API_KEY` or `SMTP_*` is set) |
 | **Forgot password** | asks for a link by email, clicks it, chooses a new password | when mail can be sent |
 | **Google** (OAuth 2.0 / OpenID Connect) | "Continue with Google" | once `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` are set |
 | **Microsoft** | "Continue with Microsoft" | once `MICROSOFT_CLIENT_*` is set |
@@ -54,7 +54,25 @@ node --env-file=.env scripts/bootstrap-super-admin.js --email you@company.com
 * **Without mail settings**, each link is printed in the **auth** window, for example
   `[dev email] verify link for name@example.com: http://localhost:3000/api/auth/verify-email?...`.
   This only happens outside production.
-* **To send real emails**, fill these in `auth-service\.env` and restart:
+* **Online (Render, and any host that blocks SMTP): use Brevo.** Brevo sends over HTTPS, is free for
+  300 emails a day, and can send from your own Gmail address without owning a domain.
+  1. Sign up at https://www.brevo.com (free plan).
+  2. *Senders, domains & dedicated IPs → Senders → Add a sender*: your name and your Gmail address.
+     Brevo emails that address a confirmation link; click it.
+  3. *SMTP & API → API keys → Generate a new API key* (starts with `xkeysib-`). Copy it once.
+  4. On the auth service (Render → intentbot-auth → Environment, or `auth-service\.env`):
+
+     ```
+     BREVO_API_KEY=xkeysib-...
+     MAIL_FROM=Intent Bot <the.verified.sender@gmail.com>
+     EMAIL_VERIFICATION=true
+     ```
+
+  5. Save (Render redeploys). The log shows `[email] sending through Brevo`.
+
+  A Gmail sender sent through Brevo may land in spam at first; ask people to check it, or verify your
+  own domain in Brevo later for best delivery. Brevo is used when both it and SMTP are set.
+* **On your computer you can use SMTP instead**, filling these in `auth-service\.env` and restarting:
 
   ```
   SMTP_HOST=smtp.gmail.com
@@ -71,7 +89,7 @@ node --env-file=.env scripts/bootstrap-super-admin.js --email you@company.com
      does not work here.
 
   Microsoft 365 (`smtp.office365.com`, 587), SendGrid, Amazon SES and Mailgun work the same way.
-* At start the service logs in to the mail server once. If the login fails, it says so in its window
+* At start the service checks the mail settings once (Brevo key or SMTP login). If the login fails, it says so in its window
   and switches email verification and "Forgot password?" emails off, so nobody waits for a link that
   cannot arrive. Administrators can still create password links in the admin console.
 
@@ -114,14 +132,19 @@ Roles (Viewer, Analyst, Data Manager, Admin, Super Admin) are described in
 These steps follow https://www.better-auth.com/docs/authentication/google.
 
 1. Go to https://console.cloud.google.com and create (or pick) a project.
-2. Open *APIs & Services → OAuth consent screen*: user type **Internal** (only your Google Workspace)
-   or **External**; app name "Queryable Chatbot".
-3. Open *Credentials → Create credentials → OAuth client ID → Web application*:
-   * authorized JavaScript origin: `http://localhost:3000`
-   * authorized redirect URI: `http://localhost:3000/api/auth/callback/google`
-   * for the deployed site add the same two with its address, for example
-     `https://your-site.example/api/auth/callback/google`
-4. In `auth-service\.env` set `GOOGLE_CLIENT_ID=...` and `GOOGLE_CLIENT_SECRET=...`, then restart.
+2. Open *Google Auth Platform → Branding* (older consoles: *APIs & Services → OAuth consent screen*):
+   app name "Intent Bot", support email, developer email. Audience: **Internal** with a Google Workspace,
+   **External** with a personal Gmail. An External app starts in *Testing*: only the addresses added
+   under *Audience → Test users* can sign in, until you press **Publish app**. With only the basic
+   scopes (email, profile, openid) publishing needs no Google review.
+3. Open *Clients → Create client → Web application* (older: *Credentials → OAuth client ID*):
+   * authorized JavaScript origins: `http://localhost:3000` and
+     `https://data-intent-bot.veeresh-s.workers.dev`
+   * authorized redirect URIs: `http://localhost:3000/api/auth/callback/google` and
+     `https://data-intent-bot.veeresh-s.workers.dev/api/auth/callback/google`
+4. Copy the client ID and client secret into `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`, in
+   `auth-service\.env` for your computer and on Render (intentbot-auth → Environment) for the site.
+   Restart or redeploy.
 
 The button appears on the sign-in page only when both values are set. Linking is safe by design: a
 Google identity is attached to an existing password account only when the email matches **and** that
