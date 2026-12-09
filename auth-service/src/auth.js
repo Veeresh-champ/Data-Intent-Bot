@@ -59,6 +59,13 @@ function trustedProviders(config) {
   return tenant && !["common", "organizations", "consumers"].includes(tenant) ? ["microsoft"] : [];
 }
 
+// Send an email without making the request wait for it; a failure is logged.
+function sendInBackground(sending) {
+  Promise.resolve(sending).catch((error) => {
+    console.error(`[email] sending failed: ${error?.message ?? error}`);
+  });
+}
+
 export function createAuth(config, db, client) {
   const mailer = createMailer(config);
   return betterAuth({
@@ -85,8 +92,10 @@ export function createAuth(config, db, client) {
       ...(config.emailLinks
         ? {
           resetPasswordTokenExpiresIn: config.passwordResetMinutes * 60,
+          // Not awaited, as the Better Auth docs advise: the answer then takes the
+          // same time whether or not the address has an account (no timing leak).
           sendResetPassword: async ({ user, url }) => {
-            await mailer.link({ kind: "reset", to: user.email, name: user.name, url, minutes: config.passwordResetMinutes });
+            sendInBackground(mailer.link({ kind: "reset", to: user.email, name: user.name, url, minutes: config.passwordResetMinutes }));
           },
           onPasswordReset: async ({ user }) => {
             await config.onPasswordReset?.(user);
@@ -102,7 +111,7 @@ export function createAuth(config, db, client) {
           autoSignInAfterVerification: true,
           expiresIn: config.verificationMinutes * 60,
           sendVerificationEmail: async ({ user, url }) => {
-            await mailer.link({ kind: "verify", to: user.email, name: user.name, url, minutes: config.verificationMinutes });
+            sendInBackground(mailer.link({ kind: "verify", to: user.email, name: user.name, url, minutes: config.verificationMinutes }));
           },
           afterEmailVerification: async (user) => {
             await config.onEmailVerified?.(user);
