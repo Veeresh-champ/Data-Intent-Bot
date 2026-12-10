@@ -5,6 +5,7 @@
 // "Waking up the server..." in the UI. The cron in wrangler.jsonc calls this
 // every 10 minutes so the first visitor never waits.
 import handler from "./.open-next/worker.js";
+import { analyticsProxy } from "./analytics-proxy.mjs";
 import { securityHeaders } from "./security-headers.mjs";
 
 export { DOQueueHandler, DOShardedTagCache, BucketCachePurge } from "./.open-next/worker.js";
@@ -79,8 +80,38 @@ async function prebuiltPage(request, env) {
   return new Response(asset.body, { status: 200, headers });
 }
 
+// Sign-in requests (/api/auth/*) go straight to the Better Auth service. Its
+// redirects (email confirmation, password reset link, return from Google) must
+// reach the browser as they are, with their cookies: the Next.js rewrite
+// followed them on the server instead, which showed "Not found." and lost
+// the session cookie.
+async function authProxy(request, env) {
+  const url = new URL(request.url);
+  if (!url.pathname.startsWith("/api/auth/")) return null;
+  const base = (String(env.AUTH_URL ?? "").trim() || DEFAULT_AUTH_URL).replace(/\/+$/, "");
+  const headers = new Headers(request.headers);
+  headers.delete("host");
+  const ip = request.headers.get("cf-connecting-ip");
+  if (ip) headers.set("x-forwarded-for", ip);
+  const hasBody = !["GET", "HEAD"].includes(request.method);
+  return fetch(`${base}${url.pathname}${url.search}`, {
+    method: request.method,
+    headers,
+    body: hasBody ? request.body : undefined,
+    redirect: "manual",
+  });
+}
+
 const worker = {
   async fetch(request, env, ctx) {
+    const auth = await authProxy(request, env);
+    if (auth) return auth;
+    // Product analytics relay (/ingest/*): see analytics-proxy.mjs.
+    const analytics = await analyticsProxy(request, {
+      host: env.POSTHOG_HOST,
+      clientIp: request.headers.get("cf-connecting-ip"),
+    });
+    if (analytics) return analytics;
     const page = await prebuiltPage(request, env);
     if (page) return page;
     return handler.fetch(dropOwnOrigin(request), env, ctx);

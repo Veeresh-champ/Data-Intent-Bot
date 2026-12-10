@@ -19,6 +19,7 @@ queryable, even when ``QUERYABLE_COLLECTIONS`` restricts the sample data.
     POST   /api/catalog/jobs/{id}/retry     -> run a failed import again from the stored original
     GET    /api/catalog/{name}/original     -> download the file exactly as it was uploaded
     GET    /api/catalog/{name}/compare      -> original cells next to the standardized records
+    GET    /api/catalog/{name}/view         -> the original file as a spreadsheet grid (sheets, pages)
 
 Every import keeps the uploaded file unchanged and is tracked as a job with
 timed stages (see ``backend/data_pipeline.py``). The real format is read from
@@ -57,6 +58,7 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, Upl
 from pydantic import BaseModel, Field
 
 from backend import data_pipeline, permissions
+from backend import product_analytics
 from backend.admin import _audit
 from backend.config import INTERNAL_COLLECTIONS
 from backend import projects as project_store
@@ -210,22 +212,64 @@ def _decode(content):
     return data_pipeline.text_of(content)
 
 
-def _read_csv(content):
+DELIMITERS = (",", ";", "\t", "|")
+DELIMITER_NAMES = {",": "comma", ";": "semicolon", "\t": "tab", "|": "pipe"}
+_SNIFF_LINES = 200
+
+
+def detect_delimiter(text, suffix=""):
+    """The column separator of a delimited text file.
+
+    Each candidate is tried on the first lines (quotes respected) and the one
+    that splits the most lines into several cells wins; ties go to the one
+    whose rows agree most on their width. Unlike ``csv.Sniffer`` this still
+    works when rows are uneven or a title line sits above the header, the two
+    cases that used to leave every row as one long cell. A ``.tsv`` file that
+    contains tabs is always read as tab-separated.
+    """
+
+    sample = []
+    for line in io.StringIO(text):
+        if line.strip():
+            sample.append(line)
+            if len(sample) >= _SNIFF_LINES:
+                break
+    if not sample:
+        return ","
+    if suffix == ".tsv" and any("\t" in line for line in sample):
+        return "\t"
+    best, best_score = ",", (0, 0, 0)
+    for order, delimiter in enumerate(DELIMITERS):
+        try:
+            widths = [len(row) for row in csv.reader(io.StringIO("".join(sample)), delimiter=delimiter) if row]
+        except csv.Error:
+            continue
+        split = [w for w in widths if w > 1]
+        if not split:
+            continue
+        agree = max(split.count(w) for w in set(split))
+        score = (len(split), agree, -order)
+        if score > best_score:
+            best, best_score = delimiter, score
+    return best
+
+
+def _read_csv(content, suffix=""):
     text = _decode(content)
-    try:
-        dialect = csv.Sniffer().sniff(text[:20000], delimiters=",;\t|")
-    except csv.Error:
-        dialect = csv.excel
+    delimiter = detect_delimiter(text, suffix)
     # Stream rows and stop early, so an oversized file is rejected without
     # building millions of rows or columns in memory first.
     rows = []
-    for row in csv.reader(io.StringIO(text), dialect):
-        if len(row) > MAX_COLUMNS:
-            raise _bad("too_wide", f"Files with up to {MAX_COLUMNS} columns are supported.")
-        rows.append(row)
-        if len(rows) > MAX_ROWS + 50:
-            break
-    return rows
+    try:
+        for row in csv.reader(io.StringIO(text), delimiter=delimiter):
+            if len(row) > MAX_COLUMNS:
+                raise _bad("too_wide", f"Files with up to {MAX_COLUMNS} columns are supported.")
+            rows.append(row)
+            if len(rows) > MAX_ROWS + 50:
+                break
+    except csv.Error as error:
+        raise _bad("bad_file", "The file could not be read as delimited text.") from error
+    return rows, delimiter
 
 
 def _flatten_record(record, prefix=""):
@@ -554,7 +598,58 @@ def quality_report(columns, grid, derived, skipped=()):
     completeness = sum(fill[n] for n in used) / (rows * len(used)) if used else 0
     warnings = sum(1 for issue in issues if issue["level"] == "warning")
     return {"rows": rows, "completeness": round(completeness, 3),
-            "score": max(0, round(100 * completeness) - 5 * warnings), "issues": issues}
+            "score": max(0, round(100 * completeness) - 5 * warnings), "issues": issues,
+            "duplicate_rows": dupes, "missing_values": rows * len(names) - sum(fill.values())}
+
+
+def processing_report(table, columns, original, types, derived, quality, stored_rows):
+    """What was read and every change made on the way to the stored dataset.
+
+    Counts only: each number here is calculated from the file, nothing is
+    estimated. ``operations`` lists the transformations so a reader can tell
+    original values from standardized ones.
+    """
+
+    operations = []
+    if table.get("delimiter"):
+        operations.append({"code": "delimiter", "message":
+                           f"Read as {DELIMITER_NAMES.get(table['delimiter'], 'delimited')}-separated text."})
+    if table.get("title_rows"):
+        shown = "; ".join(f"'{t[:60]}'" for t in table["title_rows"][:3])
+        operations.append({"code": "title_rows", "count": len(table["title_rows"]), "message":
+                           f"Skipped {len(table['title_rows'])} title line(s) above the header: {shown}."})
+    if table.get("blank_rows"):
+        operations.append({"code": "blank_rows", "count": table["blank_rows"],
+                           "message": f"Left out {table['blank_rows']} completely empty row(s)."})
+    renamed = [{"from": o, "to": n} for o, n in zip(original, columns) if o != n]
+    if renamed:
+        operations.append({"code": "column_names", "count": len(renamed), "changes": renamed[:MAX_COLUMNS],
+                           "message": f"Standardized {len(renamed)} column name(s) for querying "
+                                      "(lowercase, underscores). The original headers are kept for display."})
+    typed = {kind: types.count(kind) for kind in ("int", "float", "bool", "date") if types.count(kind)}
+    if typed:
+        words = {"int": "whole numbers", "float": "decimal numbers", "bool": "yes/no", "date": "dates"}
+        operations.append({"code": "types", "message": "Stored as typed values: "
+                           + ", ".join(f"{count} column(s) as {words[kind]}" for kind, count in typed.items())
+                           + ". Thousands separators are removed from numbers."})
+    operations.append({"code": "whitespace", "message": "Trimmed spaces around every value."})
+    if quality.get("missing_values"):
+        operations.append({"code": "empty_values", "count": quality["missing_values"],
+                           "message": f"{quality['missing_values']} empty cell(s) are stored as missing, not as text."})
+    if derived:
+        operations.append({"code": "derived", "count": len(derived), "message": "Added helper column(s): "
+                           + ", ".join(f"{d['name']} (from {d['source']})" for d in derived) + "."})
+    return {
+        "sheet": table.get("sheet"),
+        "sheets": len(table.get("sheets") or []) or None,
+        "rows": stored_rows,
+        "columns": len(columns),
+        "missing_values": quality.get("missing_values", 0),
+        "duplicate_rows": quality.get("duplicate_rows", 0),
+        "types": {kind: types.count(kind) for kind in sorted(set(types))},
+        "operations": operations,
+        "warnings": [i["message"] for i in quality.get("issues", []) if i.get("level") == "warning"],
+    }
 
 
 def parse_upload(filename, content, sheet=None):
@@ -576,14 +671,38 @@ def _read_file(filename, content, sheet=None):
     if len(content) > MAX_FILE_BYTES:
         raise _bad("too_large", f"Files up to {MAX_FILE_BYTES // (1024 * 1024)} MB are supported.", 413)
 
-    sheets, sheet_used = [], None
+    sheets, sheet_used, delimiter = [], None, None
     if suffix in {".csv", ".tsv", ".txt"}:
-        rows = _read_csv(content)
+        rows, delimiter = _read_csv(content, suffix)
     elif suffix in {".json", ".jsonl", ".ndjson"}:
         rows = _read_json(content)
     else:
         rows, sheets, sheet_used = _read_xlsx(content, sheet)
-    return {"rows": rows, "sheets": sheets, "sheet": sheet_used}
+    return {"rows": rows, "sheets": sheets, "sheet": sheet_used, "delimiter": delimiter}
+
+
+TITLE_SCAN_ROWS = 10
+
+
+def _title_rows(rows):
+    """How many leading rows are a title or note above the real header.
+
+    A report export often starts with "Sales report 2024" on its own line. Such
+    rows have a single filled cell while the table below is at least three
+    columns wide. They are skipped (and reported), never guessed at otherwise.
+    """
+
+    width = max(len(row) for row in rows)
+    if width < 3:
+        return 0
+    needed = (width + 1) // 2
+    for index, row in enumerate(rows[:TITLE_SCAN_ROWS]):
+        filled = sum(1 for cell in row if cell != "")
+        if filled >= needed:
+            return index
+        if filled != 1:
+            return 0
+    return 0
 
 
 def _extract_table(raw):
@@ -591,7 +710,14 @@ def _extract_table(raw):
 
     rows = raw["rows"]
     rows = [[_cell_text(c) if not isinstance(c, str) else c.strip() for c in row] for row in rows]
+    blank = sum(1 for row in rows if not any(cell != "" for cell in row))
     rows = [row for row in rows if any(cell != "" for cell in row)]
+    if len(rows) < 2:
+        raise _bad("bad_file", "The file needs a header row and at least one data row.")
+
+    skipped = _title_rows(rows)
+    titles = [next(cell for cell in row if cell != "") for row in rows[:skipped]]
+    rows = rows[skipped:]
     if len(rows) < 2:
         raise _bad("bad_file", "The file needs a header row and at least one data row.")
 
@@ -608,7 +734,8 @@ def _extract_table(raw):
 
     grid = [[row[i] if i < len(row) else "" for i in range(width)] for row in body]
     original = [str(header[i]) if i < len(header) else "" for i in range(width)]
-    return {"header": original, "grid": grid, "sheets": raw["sheets"], "sheet": raw["sheet"]}
+    return {"header": original, "grid": grid, "sheets": raw["sheets"], "sheet": raw["sheet"],
+            "delimiter": raw.get("delimiter"), "title_rows": titles, "blank_rows": blank}
 
 
 def _standardize(table):
@@ -651,6 +778,7 @@ def _standardize(table):
         "sheets": table["sheets"],
         "sheet": table["sheet"],
         "quality": quality,
+        "report": processing_report(table, columns, original, types, derived, quality, len(documents)),
     }
 
 
@@ -799,6 +927,7 @@ async def preview(
         "sheets": parsed["sheets"],
         "sheet": parsed["sheet"],
         "quality": parsed["quality"],
+        "report": parsed["report"],
         "preview": parsed["documents"][:PREVIEW_ROWS],
     }
 
@@ -926,6 +1055,10 @@ def import_file(filename, content, actor, name=None, label=None, description="",
     file_id, raw_sha = data_pipeline.store_original(filename, content, actor["username"])
     job = data_pipeline.Job.start(owner=actor["username"], filename=filename, file_id=file_id, sha=raw_sha,
                                   size=len(content), params=params, retry_of=retry_of)
+    suffix = (filename or "").rsplit(".", 1)[-1].lower()[:8] if "." in (filename or "") else ""
+    product_analytics.capture("file_processing_started", actor["username"], {
+        "format": suffix, "size_kb": round(len(content) / 1024), "mode": mode, "temporary": bool(temporary),
+        "attempt": job.doc.get("attempt")})
     try:
         result = _run_import(job, filename, content, actor, name=name, label=label, description=description,
                              sheet=sheet, mode=mode, target_project=target_project, project=project, tags=tags,
@@ -933,11 +1066,22 @@ def import_file(filename, content, actor, name=None, label=None, description="",
                              file_id=file_id)
     except BaseException as error:  # noqa: BLE001 - recorded, then re-raised unchanged
         job.fail(error)
+        failure = job.doc.get("error") or {}
+        product_analytics.capture("file_processing_failed", actor["username"], {
+            "format": job.doc.get("format") or suffix, "stage": failure.get("stage"),
+            "error_code": failure.get("code"), "http_status": failure.get("http_status"),
+            "duration_ms": job.doc.get("duration_ms"), "attempt": job.doc.get("attempt")})
         _audit(actor, "dataset.import_failed", job.doc.get("dataset") or filename,
                {"filename": filename, "stage": job.stage_name, "job": job.id,
                 "code": (job.doc.get("error") or {}).get("code")}, outcome="failure")
         raise
     job.complete(result["name"], {"rows_imported": result["rows_imported"], "version": result["version"]})
+    report = result.get("report") or {}
+    product_analytics.capture("file_processing_completed", actor["username"], {
+        "format": result.get("format"), "rows": result["rows_imported"], "columns": report.get("columns"),
+        "sheets": report.get("sheets"), "missing_values": report.get("missing_values"),
+        "duplicate_rows": report.get("duplicate_rows"), "duration_ms": job.doc.get("duration_ms"),
+        "mode": mode, "attempt": job.doc.get("attempt")})
     result["job_id"] = job.id
     return result
 
@@ -1019,6 +1163,7 @@ def _save_import(filename, content, actor, parsed, *, name, label, description, 
                 "columns": [{"name": c["name"], "type": c["type"]} for c in parsed["columns"]],
                 "rows": total,
                 "quality": parsed["quality"],
+                "report": parsed["report"],
                 "uploaded_by": (existing or {}).get("uploaded_by") or actor["username"],
                 "uploaded_at": now,
                 "visibility": visibility,
@@ -1060,6 +1205,7 @@ def _save_import(filename, content, actor, parsed, *, name, label, description, 
         "rows_total": total,
         "columns": parsed["columns"],
         "quality": parsed["quality"],
+        "report": parsed["report"],
         "project": target_project["_id"] if target_project else None,
         "tags": clean_tags,
         "mode": mode,
@@ -1204,6 +1350,46 @@ def compare(name: str, rows: int = 10, user=Depends(permissions.require("dataset
         "original": original,
         "standardized": {"columns": columns, "rows": redact_pii(stored), "row_count": doc.get("rows")},
     }
+
+
+@router.get("/{name}/view")
+def view_file(name: str, sheet: str | None = None, page: int = 1, size: int = 100, sort: int | None = None,
+              desc: bool = False, q: str | None = None,
+              user=Depends(permissions.require("datasets:read", session_only=True))):
+    """The original file as a spreadsheet grid, one page of one sheet at a time.
+
+    Cells stay in their original rows and columns. Workbooks keep their
+    sheets, formulas, merged cells, widths and basic formatting (see
+    ``backend/file_view.py`` for what is and is not shown). Personal data is
+    masked exactly as in query results. Whoever may download the original (its
+    managers, and roles with ``exports:create``) sees every sheet of the
+    workbook; other readers see only the sheet this dataset was imported from.
+    """
+
+    from backend import file_view  # local import: file_view imports this module
+
+    doc = _readable(name, user)
+    file_id = doc.get("original_file_id")
+    if file_id is None:
+        raise _bad("original_missing", "No original file is stored for this dataset (it was imported before "
+                                       "originals were kept).", 404)
+    every_sheet = can_manage(user, doc) or permissions.has(user, "exports:create")
+    only = None if every_sheet or not doc.get("sheet") else [doc["sheet"]]
+    book = file_view.load(file_id, doc.get("filename") or "", doc.get("format"),
+                          lambda: data_pipeline.read_original(file_id), only=only)
+    result = file_view.page(book, sheet=sheet or doc.get("sheet"), page_number=page,
+                            size=size, sort=sort, descending=desc, query=q, allowed_sheets=only)
+    result.update({
+        "name": name,
+        "label": doc.get("label"),
+        "filename": doc.get("filename"),
+        "format": doc.get("format"),
+        "version": doc.get("version"),
+        "dataset_sheet": doc.get("sheet"),
+        "can_download": every_sheet,
+        "report": doc.get("report"),
+    })
+    return result
 
 
 class DatasetPatch(BaseModel):

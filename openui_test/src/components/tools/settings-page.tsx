@@ -22,6 +22,7 @@ import {
 import { SecurityTab } from "@/components/tools/security-settings";
 import { LoadState, ToolPage, useApi } from "@/components/tools/shared";
 import { authFetch, errorMessage, logout, roleLabel, type SessionUser } from "@/lib/api";
+import { analyticsEnabled, analyticsOptedOut, setAnalyticsOptOut } from "@/lib/analytics";
 import { formatValue } from "@/lib/geo";
 
 type Plan = {
@@ -119,6 +120,7 @@ function GeneralTab({
     { id: "dark", label: "Dark", icon: <Moon size={14} /> },
     { id: "system", label: "System", icon: <Monitor size={14} /> },
   ];
+  const [shareUsage, setShareUsage] = useState(() => !analyticsOptedOut());
   return (
     <section className="qc-set-card">
       <Row title="Appearance" hint="Applies to this browser.">
@@ -149,6 +151,18 @@ function GeneralTab({
       <Row title="Data access" hint="Answers are read-only queries against your MongoDB. Personal data is masked.">
         <span className="qc-pill"><ShieldCheck size={12} />&nbsp;Read-only</span>
       </Row>
+      {analyticsEnabled() && (
+        <Row title="Usage analytics"
+             hint="Helps improve the product: which pages and features are used. Never your questions, answers, files, name or email. Applies to this browser.">
+          <label className="qc-switch">
+            <input type="checkbox" checked={shareUsage} onChange={(event) => {
+              setShareUsage(event.target.checked);
+              setAnalyticsOptOut(!event.target.checked);
+            }} />
+            <span>{shareUsage ? "On" : "Off"}</span>
+          </label>
+        </Row>
+      )}
     </section>
   );
 }

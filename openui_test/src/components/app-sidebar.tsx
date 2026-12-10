@@ -3,11 +3,9 @@
 import { useEffect } from "react";
 import { AgentInterface, useNav } from "@openuidev/react-ui";
 import {
-  Bell,
   BookOpen,
   ChevronDown,
   Database,
-  Globe2,
   Lightbulb,
   LogOut,
   Moon,
@@ -17,7 +15,6 @@ import {
   Search,
   Settings,
   ShieldCheck,
-  Sparkles,
   Sun,
   Table2,
   Target,
@@ -27,7 +24,9 @@ import {
 import { can, logout, ROLE_LABELS, roleLabel, type SessionUser } from "@/lib/api";
 import { useLocalStorage } from "@/lib/use-browser";
 
-/** Tool pages, each rendered by an <AgentInterface.Route> in cloud-chat.tsx. */
+/** Tool pages, each rendered by an <AgentInterface.Route> in cloud-chat.tsx.
+ * "auto-insights", "monitors" and "geo" used to be sidebar items of their own;
+ * they are now tabs of Insights, and their keys still open the matching tab. */
 export const TOOL_ROUTES = {
   search: "search",
   explorer: "explorer",
@@ -46,14 +45,22 @@ export const TOOL_ROUTES = {
   connections: "connections",
 } as const;
 
-const TOOLS = [
-  { path: TOOL_ROUTES.explorer, label: "Data explorer", icon: <Table2 size={16} /> },
-  { path: TOOL_ROUTES.lab, label: "Analytics lab", icon: <Orbit size={16} /> },
-  { path: TOOL_ROUTES.insights, label: "Insights studio", icon: <Lightbulb size={16} /> },
-  { path: TOOL_ROUTES.autoInsights, label: "Automated insights", icon: <Sparkles size={16} /> },
-  { path: TOOL_ROUTES.monitors, label: "KPI monitors", icon: <Bell size={16} /> },
+/** Chat: saved and suggested questions live next to the conversations they start. */
+const CHAT_TOOLS = [
+  { path: TOOL_ROUTES.prompts, label: "Prompt library", icon: <BookOpen size={16} /> },
+];
+
+/** The data itself: what exists (and uploading more), and its rows. */
+const DATA_TOOLS = [
+  { path: TOOL_ROUTES.catalog, label: "My datasets", adminLabel: "Data catalog", icon: <Database size={16} /> },
+  { path: TOOL_ROUTES.explorer, label: "Data explorer", adminLabel: "Data explorer", icon: <Table2 size={16} /> },
+];
+
+/** What the data says. Insights holds Overview, Automated insights, KPI monitors and Maps as tabs. */
+const ANALYTICS_TOOLS = [
+  { path: TOOL_ROUTES.insights, label: "Insights", icon: <Lightbulb size={16} /> },
   { path: TOOL_ROUTES.opportunities, label: "Opportunities", icon: <Target size={16} /> },
-  { path: TOOL_ROUTES.geo, label: "Geo explorer", icon: <Globe2 size={16} /> },
+  { path: TOOL_ROUTES.lab, label: "Analytics lab", icon: <Orbit size={16} /> },
 ];
 
 /** The permission each restricted page needs. The backend enforces the same
@@ -65,13 +72,6 @@ export const ROUTE_PERMISSIONS: Partial<Record<string, string>> = {
   [TOOL_ROUTES.agents]: "agents:read",
   [TOOL_ROUTES.integrations]: "integrations:read",
 };
-
-/** Everyone's own data and starting points; each person sees only their own
- * datasets and those shared with them. Administrators manage projects here. */
-const WORKSPACE = [
-  { path: TOOL_ROUTES.catalog, label: "My datasets", adminLabel: "Data catalog", icon: <Database size={16} /> },
-  { path: TOOL_ROUTES.prompts, label: "Prompt library", adminLabel: "Prompt library", icon: <BookOpen size={16} /> },
-];
 
 /** Running the workspace: people, usage, and how the agents are connected. */
 const ADMIN_TOOLS: { path: string; label: string; icon: React.ReactNode }[] = [
@@ -143,8 +143,8 @@ function SearchShortcut() {
 }
 
 /**
- * Sidebar: brand header, New chat + Search, Tools, Artifacts, My workspace,
- * the Admin section (administrators; managers see the console only), recent
+ * Sidebar: brand header, New chat + Search + Prompt library, Data, Analytics,
+ * Artifacts, the Admin section (administrators; managers see the console only), recent
  * conversations, and the signed-in user at the bottom.
  * Built from OpenUI's own sidebar parts, so collapse, mobile drawer and
  * tooltips keep working. Called as a function (not <AppSidebar/>) because
@@ -173,16 +173,25 @@ export function renderSidebar({
           >
             Search chats
           </AgentInterface.SidebarItem>
+          {user && CHAT_TOOLS.map((tool) => (
+            <AgentInterface.SidebarItem key={tool.path} icon={tool.icon} path={tool.path}>
+              {tool.label}
+            </AgentInterface.SidebarItem>
+          ))}
         </div>
       </div>
 
-      <SideSection id="tools" label="Tools">
-        {TOOLS.map((tool) => (
-          <AgentInterface.SidebarItem
-            key={tool.path}
-            icon={tool.icon}
-            path={tool.path}
-          >
+      <SideSection id="data" label="Data">
+        {DATA_TOOLS.map((tool) => (
+          <AgentInterface.SidebarItem key={tool.path} icon={tool.icon} path={tool.path}>
+            {can(user, "projects:manage") ? tool.adminLabel : tool.label}
+          </AgentInterface.SidebarItem>
+        ))}
+      </SideSection>
+
+      <SideSection id="analytics" label="Analytics">
+        {ANALYTICS_TOOLS.map((tool) => (
+          <AgentInterface.SidebarItem key={tool.path} icon={tool.icon} path={tool.path}>
             {tool.label}
           </AgentInterface.SidebarItem>
         ))}
@@ -192,20 +201,6 @@ export function renderSidebar({
       <SideSection id="artifacts" label="Artifacts">
         <AgentInterface.ArtifactNav className="qc-side-artifacts" />
       </SideSection>
-
-      {user && (
-        <SideSection id="workspace" label="My workspace">
-          {WORKSPACE.map((page) => (
-            <AgentInterface.SidebarItem
-              key={page.path}
-              icon={page.icon}
-              path={page.path}
-            >
-              {can(user, "projects:manage") ? page.adminLabel : page.label}
-            </AgentInterface.SidebarItem>
-          ))}
-        </SideSection>
-      )}
 
       {/* Viewers and analysts never see this section; data managers see only the console. */}
       {user && ADMIN_TOOLS.some((tool) => can(user, ROUTE_PERMISSIONS[tool.path] ?? "system:manage")) && (

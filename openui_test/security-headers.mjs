@@ -20,6 +20,8 @@ export function securityHeaders(isDev) {
     `connect-src 'self'${isDev ? " ws: wss:" : ""}`,
     "worker-src 'self' blob:",
     "media-src 'self' blob:",
+    // A PDF the person picked on their own computer, shown in the file preview.
+    "frame-src 'self' blob:",
     "object-src 'none'",
     "base-uri 'self'",
     "form-action 'self'",

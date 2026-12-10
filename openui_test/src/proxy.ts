@@ -28,6 +28,7 @@ export function proxy(request: NextRequest) {
 
 export const config = {
   // Pages only: API calls (and the A2A endpoint/agent card) are proxied to
-  // the backend or the auth service, which answer 401 themselves.
-  matcher: ["/((?!api/|_next/|\.well-known/|a2a$|favicon|icon|logos/|.*\.svg$).*)"],
+  // the backend or the auth service, which answer 401 themselves. /ingest/ is
+  // the analytics relay, used by the sign-in page too.
+  matcher: ["/((?!api/|ingest/|_next/|\.well-known/|a2a$|favicon|icon|logos/|.*\.svg$).*)"],
 };

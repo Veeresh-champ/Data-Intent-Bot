@@ -5,6 +5,7 @@ import { FileSpreadsheet, ShieldAlert } from "lucide-react";
 
 import { BatchUpload } from "@/components/batch-upload";
 import { DatasetUpload, isDatasetFile } from "@/components/dataset-upload";
+import { DocumentPreview, isPreviewFile } from "@/components/document-preview";
 import { useAsk } from "@/components/tools/shared";
 import { can, roleLabel, type SessionUser } from "@/lib/api";
 
@@ -33,13 +34,17 @@ export function Restricted({ user, permission, children }: { user: SessionUser |
 /**
  * Drop Excel/CSV files anywhere on the app to add them as datasets (anyone
  * who may upload, i.e. not viewers; uploads are private to them by default). One file opens
- * the preview-and-import flow; several files open the batch importer.
+ * the preview-and-import flow; several files open the batch importer. A PDF
+ * or an image opens a preview only (it is not uploaded); any other file type
+ * gets a short message saying what is accepted.
  */
 export function ChatFileDrop({ enabled }: { enabled: boolean }) {
   const ask = useAsk();
   const [dragging, setDragging] = useState(false);
   const [file, setFile] = useState<File | null>(null);
   const [batch, setBatch] = useState<File[] | null>(null);
+  const [document, setDocument] = useState<File | null>(null);
+  const [refused, setRefused] = useState("");
 
   useEffect(() => {
     if (!enabled) return;
@@ -69,9 +74,15 @@ export function ChatFileDrop({ enabled }: { enabled: boolean }) {
       event.preventDefault();
       depth = 0;
       setDragging(false);
-      const dropped = Array.from(event.dataTransfer?.files ?? []).filter(isDatasetFile);
+      const all = Array.from(event.dataTransfer?.files ?? []);
+      const dropped = all.filter(isDatasetFile);
       if (dropped.length > 1) setBatch(dropped);
       else if (dropped[0]) setFile(dropped[0]);
+      else if (all[0] && isPreviewFile(all[0])) setDocument(all[0]);
+      else if (all[0]) {
+        setRefused(`"${all[0].name}" is not a supported file. Datasets: CSV, TSV, TXT, Excel (.xlsx) or JSON. Preview only: PDF and images.`);
+        window.setTimeout(() => setRefused(""), 7000);
+      }
     };
     window.addEventListener("dragenter", onEnter);
     window.addEventListener("dragleave", onLeave);
@@ -104,10 +115,12 @@ export function ChatFileDrop({ enabled }: { enabled: boolean }) {
           <div>
             <FileSpreadsheet size={34} />
             <strong>Drop to add as datasets</strong>
-            <span>CSV, TSV, TXT, Excel or JSON · save it or use it without saving</span>
+            <span>CSV, TSV, TXT, Excel or JSON · save it or use it without saving · PDF and images open as a preview</span>
           </div>
         </div>
       )}
+      {refused && <div className="qc-drop-refused" role="alert">{refused}</div>}
+      {document && <DocumentPreview file={document} onClose={() => setDocument(null)} />}
       {batch && (
         <div className="qc-modal" role="dialog" aria-modal="true" aria-label="Add datasets" onClick={() => setBatch(null)}>
           <div className="qc-modal__card dx-upload-card" onClick={(event) => event.stopPropagation()}>

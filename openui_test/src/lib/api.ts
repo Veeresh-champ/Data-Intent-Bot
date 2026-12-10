@@ -1,3 +1,5 @@
+import { resetAnalytics, track } from "@/lib/analytics";
+
 /**
  * fetch wrapper for calls to the FastAPI backend (via the /api rewrite).
  * A 401 means the session expired or was revoked: go back to the login page.
@@ -91,6 +93,8 @@ export function clearLocalPreferences(): void {
 }
 
 export async function logout(): Promise<void> {
+  track("logout");
+  resetAnalytics();
   try {
     await fetch("/api/auth/sign-out", {
       method: "POST",

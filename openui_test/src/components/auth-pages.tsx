@@ -6,6 +6,7 @@ import { useSystemThemeMode } from "@openuidev/react-ui";
 
 import { SSO_ERRORS } from "@/components/auth-screen";
 import { clearLocalPreferences, fetchCurrentUser } from "@/lib/api";
+import { clearLoginMark, markLogin, track } from "@/lib/analytics";
 import { useLocalStorage } from "@/lib/use-browser";
 
 /**
@@ -58,11 +59,18 @@ export function VerifyEmailScreen() {
   const [error, setError] = useState("");
 
   useEffect(() => {
-    if (linkError) return;
+    if (linkError) {
+      track("email_verification_failed", { reason: "bad_link" });
+      return;
+    }
     let live = true;
     // A good link signs the person in; the session tells us it worked.
     fetchCurrentUser()
-      .then((user) => { if (live) setState(user ? "signed-in" : "verified"); })
+      .then((user) => {
+        if (!live) return;
+        track("email_verification_success", { signed_in: Boolean(user) });
+        setState(user ? "signed-in" : "verified");
+      })
       .catch(() => { if (live) setState("verified"); });
     return () => { live = false; };
   }, [linkError]);
@@ -112,7 +120,7 @@ export function VerifyEmailScreen() {
           </p>
           <div className="auth-pro__form">
             {state === "signed-in" ? (
-              <button type="button" className="auth-pro__submit" onClick={() => { clearLocalPreferences(); window.location.assign("/"); }}>Open Queryable Chatbot <ArrowRight size={16} /></button>
+              <button type="button" className="auth-pro__submit" onClick={() => { markLogin("email_link"); clearLocalPreferences(); window.location.assign("/"); }}>Open Queryable Chatbot <ArrowRight size={16} /></button>
             ) : (
               <a className="auth-pro__submit" href="/login">Sign in <ArrowRight size={16} /></a>
             )}
@@ -159,6 +167,10 @@ export function AuthErrorScreen() {
   const code = useLinkError();
   const message = SSO_ERRORS[code] ?? SSO_ERRORS[code.toLowerCase()]
     ?? "Sign-in didn't complete. Nothing was changed on your account. Please try again.";
+  useEffect(() => {
+    clearLoginMark();
+    track("login_failed", { method: "sso", reason: SSO_ERRORS[code] || SSO_ERRORS[code.toLowerCase()] ? code.toLowerCase().slice(0, 40) : "other" });
+  }, [code]);
   return (
     <Shell titleId={`${ids}-title`} footer="Encrypted connection · Your data stays private to you">
       <span className="auth-x__badge auth-x__badge--warn"><CircleAlert size={14} aria-hidden="true" /> Sign-in stopped</span>

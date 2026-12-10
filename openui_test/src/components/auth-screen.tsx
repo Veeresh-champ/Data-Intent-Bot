@@ -6,6 +6,7 @@ import { useSearchParams } from "next/navigation";
 import { useSystemThemeMode } from "@openuidev/react-ui";
 
 import { clearLocalPreferences, errorMessage, fetchAuthOptions } from "@/lib/api";
+import { markLogin, track } from "@/lib/analytics";
 import { useLocalStorage } from "@/lib/use-browser";
 
 /**
@@ -228,6 +229,11 @@ export function AuthScreen({ initialMode }: { initialMode: AuthMode }) {
   const failMessage = (response: Response, fallback: string) =>
     errorMessage(response, response.status >= 500 ? backendDownMessage() : fallback);
 
+  // Declared before the effect below, which removes the query string it reads.
+  useEffect(() => {
+    track("login_page_viewed", { mode: initialMode, expired: new URLSearchParams(window.location.search).has("expired") });
+  }, [initialMode]);
+
   useEffect(() => {
     // Drop ?error= / ?expired= from the address bar once read.
     if (window.location.search) window.history.replaceState(null, "", window.location.pathname);
@@ -334,6 +340,7 @@ export function AuthScreen({ initialMode }: { initialMode: AuthMode }) {
         return;
       }
       // The same answer whether or not the address has an account.
+      track("password_reset_requested");
       setStep("forgot-sent");
       setCooldown(RESEND_SECONDS);
     } catch {
@@ -355,6 +362,7 @@ export function AuthScreen({ initialMode }: { initialMode: AuthMode }) {
           : await failMessage(response, "We couldn't send the email right now. Please try again."));
         return;
       }
+      track("email_verification_sent", { resend: true });
       setCooldown(RESEND_SECONDS);
       setNotice("We sent the link again.");
     } catch {
@@ -364,7 +372,8 @@ export function AuthScreen({ initialMode }: { initialMode: AuthMode }) {
     }
   };
 
-  const finish = () => {
+  const finish = (method: "password" | "passkey" | "signup" = "password") => {
+    markLogin(method);
     // A different person may have used this browser before.
     clearLocalPreferences();
     window.location.assign("/");
@@ -386,12 +395,14 @@ export function AuthScreen({ initialMode }: { initialMode: AuthMode }) {
       const body = (await response.clone().json().catch(() => ({}))) as { code?: string };
       if (body.code === "EMAIL_NOT_VERIFIED") {
         // The password was right; the address still has to be confirmed. A fresh link was just emailed.
+        track("email_verification_sent", { resend: false });
         setPassword("");
         setConfirm("");
         setStep("verify");
         setCooldown(RESEND_SECONDS);
         return;
       }
+      track("login_failed", { method: "password", status: response.status, reason: body.code === "ACCOUNT_LOCKED" ? "locked" : "rejected" });
       setError(await failMessage(response, "Incorrect email or password."));
       if (response.status === 503) setServiceIssue("");
       return;
@@ -419,8 +430,9 @@ export function AuthScreen({ initialMode }: { initialMode: AuthMode }) {
           return;
         }
         const result = (await response.json().catch(() => ({}))) as { token?: string | null };
+        track("signup_success", { verification_required: !result.token && verifyEmails });
         if (result.token) {
-          finish();
+          finish("signup");
           return;
         }
         if (verifyEmails) {
@@ -451,10 +463,12 @@ export function AuthScreen({ initialMode }: { initialMode: AuthMode }) {
       const response = await postJson("/api/auth/sign-in/social", { provider: sso, callbackURL: "/", errorCallbackURL: "/auth-error" });
       const body = (await response.json().catch(() => ({}))) as { url?: string; message?: string };
       if (!response.ok || !body.url) {
+        track("login_failed", { method: "sso", provider: sso, reason: "unavailable" });
         setError(body.message ?? "Single sign-on is unavailable right now.");
         setRedirecting(null);
         return;
       }
+      markLogin("sso");
       clearLocalPreferences();
       window.location.assign(body.url); // the provider's sign-in page
     } catch {
@@ -474,9 +488,10 @@ export function AuthScreen({ initialMode }: { initialMode: AuthMode }) {
       const assertion = await startAuthentication({ optionsJSON: await options.json() });
       const response = await postJson("/api/auth/passkey/verify-authentication", { response: assertion });
       if (!response.ok) throw new Error(await errorMessage(response, "That passkey isn't registered for an account here."));
-      finish();
+      finish("passkey");
     } catch (problem) {
       const errorName = (problem as { name?: string })?.name;
+      track("login_failed", { method: "passkey", reason: errorName === "NotAllowedError" || errorName === "AbortError" ? "cancelled" : "rejected" });
       if (errorName === "NotAllowedError" || errorName === "AbortError") setError("Passkey sign-in was cancelled.");
       else setError(problem instanceof Error ? problem.message : "Passkey sign-in failed.");
     } finally {

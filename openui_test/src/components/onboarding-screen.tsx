@@ -6,6 +6,7 @@ import { useSystemThemeMode } from "@openuidev/react-ui";
 
 import { MIN_PASSWORD, PasswordField } from "@/components/auth-screen";
 import { clearLocalPreferences, errorMessage, roleLabel } from "@/lib/api";
+import { markLogin, track } from "@/lib/analytics";
 import { useLocalStorage } from "@/lib/use-browser";
 
 /**
@@ -133,9 +134,11 @@ export function OnboardingScreen({ kind }: { kind: OnboardingKind }) {
         }
         // With emailed sign-in codes the first sign-in still needs the code:
         // the sign-in page sends it and asks for it. Otherwise open the app.
+        markLogin("invite");
         window.location.assign("/");
         return;
       }
+      track("password_reset_completed", { link: emailed ? "email" : "admin" });
       setDone(true);
     } catch {
       setError("The server is unreachable right now. Please try again in a minute.");
