@@ -14,6 +14,7 @@ import {
   FolderPlus,
   Hash,
   Lock,
+  Maximize2,
   MessageSquarePlus,
   Pencil,
   Search,
@@ -25,6 +26,7 @@ import {
 } from "lucide-react";
 
 import { DatasetUpload, QualityPanel } from "@/components/dataset-upload";
+import { FileViewer } from "@/components/file-viewer";
 import { CompareView, ImportHistory, ImportHistoryTitle } from "@/components/tools/data-file-panel";
 import { LoadState, ToolPage, useApi, useAsk } from "@/components/tools/shared";
 import { authFetch, errorMessage } from "@/lib/api";
@@ -213,6 +215,7 @@ function DatasetCard({
   const canDownload = manages || can("exports:create");
   const seesImports = uploaded && manages && can("datasets:create");
   const [tags, setTags] = useState<string[]>(dataset.tags ?? []);
+  const [viewing, setViewing] = useState(false);
   const run = async (action: () => Promise<unknown>) => {
     try {
       await action();
@@ -293,6 +296,11 @@ function DatasetCard({
           </button>
         )}
         {uploaded && (
+          <button type="button" className="qc-ghost-button" onClick={() => setViewing(true)}>
+            <Maximize2 size={13} /> Open file
+          </button>
+        )}
+        {uploaded && (
           <button type="button" className="qc-ghost-button" aria-expanded={open === "compare"}
                   onClick={() => setOpen(open === "compare" ? "" : "compare")}>
             <Columns3 size={13} /> Original vs standardized
@@ -324,6 +332,7 @@ function DatasetCard({
           </button>
         )}
       </footer>
+      {viewing && <FileViewer name={dataset.name} label={dataset.label ?? dataset.name} onClose={() => setViewing(false)} />}
     </article>
   );
 }

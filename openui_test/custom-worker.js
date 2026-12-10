@@ -5,6 +5,7 @@
 // "Waking up the server..." in the UI. The cron in wrangler.jsonc calls this
 // every 10 minutes so the first visitor never waits.
 import handler from "./.open-next/worker.js";
+import { analyticsProxy } from "./analytics-proxy.mjs";
 import { securityHeaders } from "./security-headers.mjs";
 
 export { DOQueueHandler, DOShardedTagCache, BucketCachePurge } from "./.open-next/worker.js";
@@ -105,6 +106,12 @@ const worker = {
   async fetch(request, env, ctx) {
     const auth = await authProxy(request, env);
     if (auth) return auth;
+    // Product analytics relay (/ingest/*): see analytics-proxy.mjs.
+    const analytics = await analyticsProxy(request, {
+      host: env.POSTHOG_HOST,
+      clientIp: request.headers.get("cf-connecting-ip"),
+    });
+    if (analytics) return analytics;
     const page = await prebuiltPage(request, env);
     if (page) return page;
     return handler.fetch(dropOwnOrigin(request), env, ctx);

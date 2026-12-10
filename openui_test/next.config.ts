@@ -31,6 +31,8 @@ const nextConfig: NextConfig = {
   ...(process.env.VERCEL ? {} : { output: "standalone" as const }),
   // Keep streamed (SSE) chat responses unbuffered through the rewrite.
   compress: false,
+  // The analytics relay (/ingest/*) uses paths that end in "/" (PostHog's /e/, /flags/).
+  skipTrailingSlashRedirect: true,
   turbopack: {
     root: process.cwd(),
   },
