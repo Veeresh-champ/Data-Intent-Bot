@@ -14,12 +14,12 @@ from backend.auth import users
 from tests.authkit import create_user, sessions
 
 PEOPLE = {
-    "root@example.com": "super_admin",
+    "root@example.com": "manager",
     "admin@example.com": "admin",
-    "manager@example.com": "data_manager",
-    "alice@example.com": "analyst",
-    "bob@example.com": "analyst",
-    "banned@example.com": "analyst",
+    "admin2@example.com": "admin",
+    "alice@example.com": "user",
+    "bob@example.com": "user",
+    "banned@example.com": "user",
 }
 PASSWORD = "correct-horse-battery"
 
@@ -47,7 +47,7 @@ def as_user(app_client, mongo):
 def test_session_resolves_and_mirrors_user(as_user, mongo):
     body = as_user("alice@example.com").get("/api/session").json()
     assert body["user"]["username"] == "alice@example.com"
-    assert body["user"]["role"] == "analyst"
+    assert body["user"]["role"] == "user" and body["user"]["role_label"] == "User"
     mirror = mongo["app_users"].find_one({"username": "alice@example.com"})
     assert mirror["auth_id"] == "id-alice@example.com" and "password_hash" not in mirror
 
@@ -81,13 +81,14 @@ def test_session_lookups_are_cached(as_user, auth_service, monkeypatch):
     better_auth.clear_cache()
 
 
-def test_legacy_manager_role_keeps_its_access(as_user, mongo):
-    """An account still stored as 'manager' (three-role model) is treated as a data manager."""
+@pytest.mark.parametrize("old,new", [("viewer", "user"), ("analyst", "user"),
+                                     ("data_manager", "admin"), ("super_admin", "manager")])
+def test_roles_of_the_five_role_model_keep_working(as_user, mongo, old, new):
+    """An account still stored with a five-role name gets the matching new role."""
 
-    users.update_one({"username": "manager@example.com"}, {"$set": {"role": "manager"}})
-    user = as_user("manager@example.com").get("/api/session").json()["user"]
-    assert user["role"] == "data_manager"
-    assert mongo["app_users"].find_one({"username": "manager@example.com"})["role"] == "data_manager"
+    users.update_one({"username": "admin2@example.com"}, {"$set": {"role": old}})
+    user = as_user("admin2@example.com").get("/api/session").json()["user"]
+    assert user["role"] == new
 
 
 def test_conversations_are_private_between_users(as_user):
@@ -97,52 +98,50 @@ def test_conversations_are_private_between_users(as_user):
     bob = as_user("bob@example.com")
     assert bob.get(f"/api/threads/get/{thread['id']}").status_code == 404
     assert all(t["id"] != thread["id"] for t in bob.get("/api/threads/get").json()["threads"])
-    # Not even the super admin reads someone else's conversation.
+    # Not even a manager reads someone else's conversation.
     assert as_user("root@example.com").get(f"/api/threads/get/{thread['id']}").status_code == 404
 
 
 def test_roles_on_admin_endpoints(as_user):
     assert as_user("alice@example.com").get("/api/admin/overview").status_code == 403
     assert as_user("alice@example.com").get("/api/admin/users").status_code == 403
-    manager = as_user("manager@example.com")
+    staff = as_user("admin@example.com")
     for url in ("/api/admin/overview", "/api/admin/users", "/api/admin/audit", "/api/feedback/summary",
-                "/api/admin/analytics", "/api/admin/roles", "/api/admin/invites"):
-        assert manager.get(url).status_code == 200, url
-    # Data managers read the console; they never change accounts.
-    assert manager.post("/api/admin/invites", json={"name": "X", "role": "analyst"}).status_code == 403
-    assert manager.patch("/api/admin/users/alice@example.com", json={"role": "admin"}).status_code == 403
-    assert manager.patch("/api/admin/users/alice@example.com", json={"disabled": True}).status_code == 403
-    assert manager.post("/api/admin/users/alice@example.com/reset-link").status_code == 403
-    assert manager.get("/api/admin/audit/export").status_code == 403
-    assert manager.get("/api/admin/users/alice@example.com/sessions").status_code == 403
+                "/api/admin/analytics", "/api/admin/roles", "/api/admin/invites", "/api/admin/audit/export"):
+        assert staff.get(url).status_code == 200, url
+    # Admins manage users, never another admin or a manager.
+    assert staff.patch("/api/admin/users/alice@example.com", json={"role": "admin"}).status_code == 403
+    assert staff.patch("/api/admin/users/admin2@example.com", json={"disabled": True}).status_code == 403
+    assert staff.post("/api/admin/users/root@example.com/reset-link").status_code == 403
+    assert staff.get("/api/admin/users/root@example.com/sessions").status_code == 403
 
 
 def test_admin_invites_and_users_list(as_user, mongo):
     admin = as_user("admin@example.com")
-    created = admin.post("/api/admin/invites", json={"name": "Tom", "role": "analyst"})
+    created = admin.post("/api/admin/invites", json={"name": "Tom", "role": "user"})
     assert created.status_code == 201 and created.json()["url"].startswith("http://localhost:3000/invite#")
     assert admin.post("/api/admin/invites", json={"name": "X", "role": "owner"}).status_code == 400
     body = admin.get("/api/admin/users").json()
-    assert {u["username"] for u in body["users"]} >= {"alice@example.com", "manager@example.com"}
-    assert body["can_manage"] is True and body["assignable_roles"] == ["viewer", "analyst", "data_manager"]
-    assert [r["id"] for r in body["roles"]] == ["viewer", "analyst", "data_manager", "admin", "super_admin"]
+    assert {u["username"] for u in body["users"]} >= {"alice@example.com", "admin2@example.com"}
+    assert body["can_manage"] is True and body["assignable_roles"] == ["user"]
+    assert [r["id"] for r in body["roles"]] == ["user", "admin", "manager"]
     assert mongo["audit_log"].find_one({"action": "invite.create", "target": "Tom"})
-    only = admin.get("/api/admin/users", params={"role": "data_manager"}).json()["users"]
-    assert [u["username"] for u in only] == ["manager@example.com"]
+    only = admin.get("/api/admin/users", params={"role": "manager"}).json()["users"]
+    assert [u["username"] for u in only] == ["root@example.com"]
     suspended = admin.get("/api/admin/users", params={"status": "suspended"}).json()["users"]
     assert [u["username"] for u in suspended] == ["banned@example.com"]
 
 
 def test_admin_changes_role_and_guards(as_user, auth_service, mongo):
-    admin = as_user("admin@example.com")
-    response = admin.patch("/api/admin/users/alice@example.com", json={"role": "data_manager"})
-    assert response.status_code == 200 and response.json()["role"] == "data_manager"
-    assert ("POST", "/internal/users/role", {"email": "alice@example.com", "role": "data_manager"}) in auth_service.calls
+    admin = as_user("root@example.com")
+    response = admin.patch("/api/admin/users/alice@example.com", json={"role": "admin"})
+    assert response.status_code == 200 and response.json()["role"] == "admin"
+    assert ("POST", "/internal/users/role", {"email": "alice@example.com", "role": "admin"}) in auth_service.calls
     assert mongo["audit_log"].find_one({"action": "user.role_change", "target": "alice@example.com",
-                                        "details.to": "data_manager"})
-    assert admin.patch("/api/admin/users/admin@example.com", json={"role": "analyst"}).json()["detail"]["code"] == "self_change"
+                                        "details.to": "admin"})
+    assert admin.patch("/api/admin/users/root@example.com", json={"role": "user"}).json()["detail"]["code"] == "self_change"
     assert admin.patch("/api/admin/users/alice@example.com", json={"display_name": "Other"}).status_code == 400
-    assert admin.patch("/api/admin/users/nobody@example.com", json={"role": "analyst"}).status_code == 404
+    assert admin.patch("/api/admin/users/nobody@example.com", json={"role": "user"}).status_code == 404
     # The role applies on the person's next request.
     assert as_user("alice@example.com").get("/api/admin/overview").status_code == 200
 

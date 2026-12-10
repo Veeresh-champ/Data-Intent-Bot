@@ -23,8 +23,8 @@ from fastapi import APIRouter, Request, Response
 from backend import better_auth, permissions
 
 COOKIE = "intentbot.session_token"
-CONSOLE_ROLES = ("data_manager", "admin", "super_admin")
-ADMIN_ROLES = ("admin", "super_admin")
+CONSOLE_ROLES = ("admin", "manager")
+ADMIN_ROLES = ("admin", "manager")
 
 
 class _Sessions:
@@ -64,7 +64,7 @@ def _users():
     return users
 
 
-def create_user(username, password, display_name=None, role="analyst"):
+def create_user(username, password, display_name=None, role="user"):
     """Register an account the way an accepted invite would (role as stored by the auth service)."""
 
     username = username.strip().lower()
@@ -82,7 +82,7 @@ def _account(username):
     if not doc or username not in _passwords:
         return None
     return {"id": f"id-{username}", "email": username, "name": doc.get("display_name") or username,
-            "role": doc.get("role") or "analyst", "banned": bool(doc.get("disabled")), "email_verified": True,
+            "role": doc.get("role") or "user", "banned": bool(doc.get("disabled")), "email_verified": True,
             "created_at": doc["created_at"].isoformat() if doc.get("created_at") else None}
 
 
@@ -136,8 +136,8 @@ class FakeAuthService:
         if role not in ADMIN_ROLES:
             return _error(403, "forbidden", "Administrators only.")
         if path == "/internal/invites" and method == "POST":
-            if permissions.is_privileged(json["role"]) and role != "super_admin":
-                return _error(403, "forbidden", "Only a super admin can invite administrators.")
+            if permissions.is_privileged(json["role"]) and role != "manager":
+                return _error(403, "forbidden", "Only a manager can invite admins and managers.")
             return 201, {"id": "a" * 24, "name": json["name"], "role": json["role"], "emailed": False,
                          "expires_at": "2099-01-01T00:00:00+00:00", "url": "http://localhost:3000/invite#tok"}
         if path.startswith("/internal/invites/") and method == "DELETE":
@@ -148,11 +148,11 @@ class FakeAuthService:
             if not target:
                 return _error(404, "not_found", "User not found.")
             action = path.rsplit("/", 1)[-1]
-            if permissions.is_privileged(target["role"]) and role != "super_admin" and target["email"] != me["email"]:
-                return _error(403, "forbidden", "Only a super admin can change an administrator.")
+            if permissions.is_privileged(target["role"]) and role != "manager" and target["email"] != me["email"]:
+                return _error(403, "forbidden", "Only a manager can change an admin or a manager.")
             if action == "role":
-                if permissions.is_privileged(json["role"]) and role != "super_admin":
-                    return _error(403, "forbidden", "Only a super admin can assign that role.")
+                if permissions.is_privileged(json["role"]) and role != "manager":
+                    return _error(403, "forbidden", "Only a manager can assign that role.")
                 _users().update_one({"username": target["email"]}, {"$set": {"role": json["role"]}})
                 return 200, {"ok": True}
             if action in ("ban", "unban"):

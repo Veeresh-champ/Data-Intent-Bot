@@ -59,7 +59,7 @@ def test_analyst_is_refused_account_management(logged_in, method, path, body):
 
 def test_analyst_cannot_make_themselves_admin(logged_in):
     logged_in.patch("/api/admin/users/tester", json={"role": "admin"})
-    assert users.find_one({"username": "tester"}).get("role", "analyst") == "analyst"
+    assert users.find_one({"username": "tester"}).get("role", "user") == "user"
 
 
 @pytest.mark.parametrize("path", ["/api/catalog", "/api/projects"])

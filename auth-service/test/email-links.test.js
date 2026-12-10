@@ -108,7 +108,7 @@ test("a tampered verification link is refused; the real one verifies and signs i
   const session = await (await call("/internal/session", { cookie, internal: true })).json();
   assert.equal(session.user.email, "new@example.com");
   assert.equal(session.user.email_verified, true);
-  assert.equal(session.user.role, "analyst");
+  assert.equal(session.user.role, "user");
   assert.ok((await actions()).has("email.verified"));
 
   assert.equal((await signIn("new@example.com", PASSWORD)).status, 200);
@@ -192,7 +192,7 @@ test("an expired reset link is refused", async () => {
 let adminCookie;
 
 test("an invite for one address is emailed, only that address can accept, and it arrives verified", async () => {
-  const root = await app.onboarding.createInvite({ name: "Root", role: "super_admin", email: "root@example.com", createdBy: "server-shell" });
+  const root = await app.onboarding.createInvite({ name: "Root", role: "manager", email: "root@example.com", createdBy: "server-shell" });
   const accept = await call("/api/auth/onboarding/accept", {
     method: "POST", body: { token: new URL(root.url).hash.slice(1), email: "root@example.com", password: PASSWORD },
   });
@@ -201,7 +201,7 @@ test("an invite for one address is emailed, only that address can accept, and it
   assert.match(adminCookie, /session_token=/);
 
   const created = await call("/internal/invites", {
-    method: "POST", cookie: adminCookie, internal: true, body: { name: "Ana", role: "viewer", email: "Ana@Example.com" },
+    method: "POST", cookie: adminCookie, internal: true, body: { name: "Ana", role: "user", email: "Ana@Example.com" },
   });
   assert.equal(created.status, 201);
   const invite = await created.json();
@@ -221,12 +221,12 @@ test("an invite for one address is emailed, only that address can accept, and it
   const right = await call("/api/auth/onboarding/accept", { method: "POST", body: { token, email: "ana@example.com", password: PASSWORD } });
   assert.equal(right.status, 200);
   const session = await (await call("/internal/session", { cookie: cookieFrom(right), internal: true })).json();
-  assert.equal(session.user.role, "viewer");
+  assert.equal(session.user.role, "user");
   assert.equal(session.user.email_verified, true);
 });
 
 test("an open invite link still needs the address confirmed before the first session", async () => {
-  const invite = await app.onboarding.createInvite({ name: "Open", role: "analyst", createdBy: "test" });
+  const invite = await app.onboarding.createInvite({ name: "Open", role: "user", createdBy: "test" });
   const accept = await call("/api/auth/onboarding/accept", {
     method: "POST", body: { token: new URL(invite.url).hash.slice(1), email: "open@example.com", password: PASSWORD },
   });

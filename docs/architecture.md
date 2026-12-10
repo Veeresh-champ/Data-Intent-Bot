@@ -78,7 +78,7 @@ FastAPI  http://127.0.0.1:8000   (backend/)
 | OpenRouter | `backend/openui_engine.py`, `langchain_agent.py` | All LLM calls |
 | OpenUI | `openui_test/src/components/cloud-chat.tsx`, `backend/openui_engine.py`, `backend/openui_validator.py` | Rendering, generation, validation |
 | Graphiti/Neo4j | `backend/graphiti_service.py`, `backend/graphiti_context.py` | Optional context (disabled by default) |
-| Geo & insights | `backend/geo.py`, `backend/insights.py`, `openui_test/src/components/world-map.tsx`, `analysis-renderers.tsx`, `tools/*` | Map + insight cards in chat; Insights studio, Geo explorer, Data catalog, Prompt library, Search pages (sidebar routes in `app-sidebar.tsx`) |
+| Geo & insights | `backend/geo.py`, `backend/insights.py`, `openui_test/src/components/world-map.tsx`, `analysis-renderers.tsx`, `tools/*` | Map + insight cards in chat; Insights, Data catalog, Data explorer, Analytics lab, Search pages (sidebar routes in `app-sidebar.tsx`) |
 | Analytics lab | `backend/analytics.py`, `openui_test/src/components/lab/*`, `tools/analytics-lab-page.tsx`, `app/lab.css` | Animated relationship views and statistics in a single-green theme; one click focuses every chart on a country, industry, tool or deployment |
 | Evaluation | `evaluate_golden_set.py`, `scripts/live_chat_probe.py`, `scripts/benchmark_openui_models.py` | Golden Set, pass@1/pass^3, live probes |
 
@@ -118,7 +118,7 @@ FastAPI  http://127.0.0.1:8000   (backend/)
 | Dataset versions, duplicate imports | `data_catalog.py` (`app_dataset_versions`, `GET /api/catalog/{name}/versions`, `allow_duplicate`) | "Import anyway" in uploads |
 | Automated insights (any dataset) | `auto_insights.py`, `GET /api/insights/auto` | `tools/auto-insights-page.tsx` |
 | KPI monitors and alerts | `monitors.py` (`/api/monitors`, background loop) | `tools/monitors-page.tsx` |
-| Saved and dataset-generated questions | `saved_questions.py` (`/api/saved-questions`, `/suggestions`) | Prompt library, welcome screen |
+| Dataset-generated starter questions | `suggestions.py` (`/api/suggestions`) | Chat welcome screen |
 
 Nothing in these modules names a dataset or column: they read the discovered
 schema, so any uploaded CSV/Excel/JSON dataset works without code changes
@@ -139,7 +139,7 @@ Browser ── cookie ──► Next.js ── /api/auth/* ──► auth-servic
 |---|---|---|
 | Authentication | `auth-service/` | Email + password, email verification, forgot/reset password, Google / Microsoft, optional passkeys. No two-step verification. See BETTER_AUTH_DESIGN.md |
 | Authorization | `backend/permissions.py` | Viewer < Analyst < Data Manager < Admin < Super Admin. Checked on the server for every route; the interface only hides controls. See USER_ROLES_AND_PERMISSIONS.md |
-| First Super Admin | `auth-service/scripts/invite-admin.js`, `bootstrap-super-admin.js` | Server shell only; registering first gives nothing |
+| First Manager | `auth-service/scripts/invite-admin.js`, `bootstrap-manager.js` | Server shell only; registering first gives nothing |
 | Admin console | `backend/admin.py`, `openui_test/src/components/tools/admin-page.tsx`, `admin-insights.tsx` | People, roles matrix, invites, sessions, permission overrides, audit log, analytics, system status |
 | Audit log | `backend/audit.py` (`audit_log`, kept 400 days) + auth-service `qc_auth_events` (90 days) | Who did what to what, outcome (success / failure / denied), IP; filter, paginate, export CSV |
 | Admin analytics | `backend/admin_analytics.py` (`GET /api/admin/analytics`, `/export`) | Computed from stored events (`app_query_events`, threads, audit log); empty states when there is no data, never invented numbers |

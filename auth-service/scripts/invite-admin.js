@@ -1,13 +1,13 @@
 // Create a one-time invite link from the server shell.
-// This is how the very first account, the first Super Admin, is created: there
+// This is how the very first account, the first Manager, is created: there
 // is no public way to become an administrator, and the first person to register
 // is never promoted automatically.
 //
-//   node scripts/invite-admin.js --name "Santhosh"                      (role super_admin)
-//   node scripts/invite-admin.js --name "Tom" --role analyst
+//   node scripts/invite-admin.js --name "Santhosh"                      (role manager)
+//   node scripts/invite-admin.js --name "Tom" --role user
 //   node scripts/invite-admin.js --name "Ana" --email ana@company.com   (only that address can accept)
 //
-// To promote an account that already exists, use scripts/bootstrap-super-admin.js.
+// To promote an account that already exists, use scripts/bootstrap-manager.js.
 //
 // Share the printed link with the person directly. They open it, enter their
 // own email address and choose their own password. Nothing secret is printed
@@ -24,7 +24,7 @@ function arg(name, fallback = undefined) {
 }
 
 const name = arg("name");
-const role = arg("role", "super_admin");
+const role = arg("role", "manager");
 const email = arg("email", null);
 if (!name) {
   console.error(`Usage: node scripts/invite-admin.js --name "Full Name" [--role ${ROLES.join("|")}] [--email address]`);

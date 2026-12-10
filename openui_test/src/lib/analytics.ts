@@ -217,7 +217,7 @@ export function setAnalyticsOptOut(off: boolean) {
 
 const PAGE_NAMES: Record<string, string> = {
   search: "search_chats", explorer: "data_explorer", lab: "analytics_lab", insights: "insights",
-  opportunities: "opportunities", catalog: "data_catalog", prompts: "prompt_library", admin: "admin_console",
+  catalog: "data_catalog", admin: "admin_console",
   connections: "agent_connections", agents: "agent_map", integrations: "integrations", settings: "settings",
 };
 

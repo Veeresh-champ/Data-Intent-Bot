@@ -299,7 +299,7 @@ function LinkBox({ label, url, expires }: { label: string; url: string; expires?
 
 function InviteForm({ roles, assignable, onCreated }: { roles: UserList["roles"]; assignable: string[]; onCreated: () => void }) {
   const offered = roles.filter((role) => assignable.includes(role.id));
-  const [form, setForm] = useState({ name: "", email: "", role: assignable.includes("analyst") ? "analyst" : offered[0]?.id ?? "viewer" });
+  const [form, setForm] = useState({ name: "", email: "", role: assignable.includes("user") ? "user" : offered[0]?.id ?? "user" });
   const [state, setState] = useState({ error: "", ok: "" });
   const [link, setLink] = useState<{ url: string; expires_at: string; name: string } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -405,7 +405,7 @@ function deviceName(agent: string | null) {
   return system ? `${browser} on ${system}` : browser;
 }
 
-/** Grant or deny single permissions for one person, on top of their role (super admins only). */
+/** Grant or deny single permissions for one person, on top of their role (managers only). */
 function OverridesEditor({ user, onSaved }: { user: AdminUser; onSaved: () => void }) {
   const matrix = useApi<RoleMatrix>("/api/admin/roles");
   const [grants, setGrants] = useState<string[]>(user.perm_grants);
@@ -449,7 +449,7 @@ function OverridesEditor({ user, onSaved }: { user: AdminUser; onSaved: () => vo
   return (
     <div className="qc-admin-detail__block">
       <h4><SlidersHorizontal size={14} /> Permission overrides</h4>
-      <p className="qc-muted">On top of the {user.role_label} role. A denied permission always wins. Managing roles and permissions can only come from the Super Admin role.</p>
+      <p className="qc-muted">On top of the {user.role_label} role. A denied permission always wins. Managing roles and permissions can only come from the Manager role.</p>
       <LoadState loading={matrix.loading && !matrix.data} error={matrix.error} onRetry={matrix.reload} />
       {matrix.data && (
         <>
@@ -622,7 +622,7 @@ function UsersTab() {
   };
 
   const whyLocked = (user: AdminUser, isMe: boolean) =>
-    isMe ? "You can't change your own account here" : !user.manageable ? "Only a super admin can change an administrator's account" : undefined;
+    isMe ? "You can't change your own account here" : !user.manageable ? "Only a manager can change an admin's or a manager's account" : undefined;
 
   return (
     <>
@@ -678,7 +678,7 @@ function UsersTab() {
                   const isMe = user.username === data.me;
                   const locked = isMe || !user.manageable;
                   const expanded = openUser === user.username;
-                  const privileged = user.role === "admin" || user.role === "super_admin";
+                  const privileged = user.role === "admin" || user.role === "manager";
                   return (
                     <Fragment key={user.username}>
                       <tr className={user.disabled ? "is-disabled" : ""}>
@@ -884,7 +884,7 @@ function SystemTab({ data }: { data: Overview }) {
       { label: "Email verification", ok: auth.email_verification, detail: auth.email_verification ? "New addresses must be confirmed before the first password sign-in" : "Off (turn on with EMAIL_VERIFICATION and SMTP)", optional: true },
       { label: "Forgot password by email", ok: auth.password_reset, detail: auth.password_reset ? "People can reset their own password" : "Off: needs SMTP; administrators issue password links", optional: true },
       { label: "Single sign-on", ok: auth.providers.length > 0, detail: sso || "No provider configured (GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET)", optional: true },
-      { label: "Self-service sign-up", ok: auth.self_signup, detail: auth.self_signup ? "Anyone can create an account (as Analyst)" : "Invite links only", optional: true },
+      { label: "Self-service sign-up", ok: auth.self_signup, detail: auth.self_signup ? "Anyone can create an account (as User)" : "Invite links only", optional: true },
     ] : []),
     { label: "Jev routing", ok: s.jev_enabled, detail: s.jev_enabled ? "Enabled" : "LangChain classifier only", optional: true },
     { label: "Graphiti knowledge graph", ok: s.graphiti_enabled, detail: s.graphiti_enabled ? "Enabled" : "Off", optional: true },

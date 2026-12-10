@@ -19,7 +19,7 @@ from backend.config import production_problems, settings
 from backend.db import ping, project_scope
 from backend.guardrails import GuardrailViolation, check_question
 from backend import dashboard, insights, project_lab
-from backend import auto_insights, monitors, saved_questions, web_research
+from backend import auto_insights, monitors, suggestions, web_research
 from backend.langchain_agent import run_langchain_agent
 from backend.jev_router import route_question
 from backend.observability import logger, metrics_snapshot
@@ -65,7 +65,7 @@ app.include_router(agent_api.admin_router)
 app.include_router(a2a.router)
 app.include_router(agent_playground.router)
 app.include_router(monitors.router)
-app.include_router(saved_questions.router)
+app.include_router(suggestions.router)
 
 executor = ThreadPoolExecutor(max_workers=4)
 
@@ -88,7 +88,6 @@ def startup():
         projects.ensure_indexes()
         agent_api.ensure_indexes()
         monitors.ensure_indexes()
-        saved_questions.ensure_indexes()
         # Demo projects for the bundled sample datasets: off unless asked for,
         # so a fresh deployment starts with an empty library.
         created = projects.bootstrap_defaults() if settings.seed_sample_projects else 0

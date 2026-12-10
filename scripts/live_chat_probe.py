@@ -72,7 +72,7 @@ def main_probe(questions):
     users.delete_many({"username": USER})
     api_keys.delete_many({"username": USER})
     now = datetime.now(timezone.utc)
-    users.insert_one({"username": USER, "email": USER, "display_name": "Probe", "role": "analyst",
+    users.insert_one({"username": USER, "email": USER, "display_name": "Probe", "role": "user",
                       "plan": "team", "disabled": False, "created_at": now})
     api_keys.insert_one({"_id": f"probe-{now.timestamp()}", "username": USER, "name": "probe",
                          "key_hash": hashlib.sha256(KEY.encode("utf-8")).hexdigest(), "prefix": KEY[:7],

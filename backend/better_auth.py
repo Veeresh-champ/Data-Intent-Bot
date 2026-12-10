@@ -160,7 +160,7 @@ def build_user(record, auth_kind, **extra):
     """The user dict every route receives, built from an ``app_users`` record.
 
     ``permissions`` is the account's effective set: its role, plus the
-    per-person grants a super admin added, minus the denies.
+    per-person grants a manager added, minus the denies.
     """
 
     role = permissions.normalize_role(record.get("role"))

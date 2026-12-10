@@ -479,7 +479,7 @@ export function RolesTab() {
           </section>
           <p className="qc-muted qc-admin-footnote">
             Each role includes everything the role to its left has. The server checks these on every request; this page only shows them.
-            {data.can_override ? " As a super admin you can also grant or deny single permissions for one person (People → Details)." : ""}
+            {data.can_override ? " As a manager you can also grant or deny single permissions for one person (People → Details)." : ""}
           </p>
         </>
       )}

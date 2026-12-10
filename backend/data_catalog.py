@@ -144,7 +144,6 @@ def _remove_dataset(name, invalidate=True):
     project_store.projects.update_many({}, {"$pull": {"datasets": name}})
     project_store.catalog_meta.delete_one({"_id": name})
     # Orphans: cell-edit history (explorer) and monitors (alerts) on this dataset.
-    # Saved questions (app_saved_questions) store only question text, no dataset.
     db["app_dataset_edits"].delete_many({"dataset": name})
     db["app_monitors"].delete_many({"collection": name})
     if invalidate:

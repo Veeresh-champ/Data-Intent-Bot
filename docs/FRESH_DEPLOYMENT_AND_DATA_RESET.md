@@ -40,7 +40,7 @@ characters (`backend/config.py` `production_problems`).
    `AUTH_SERVICE_URL`, `AUTH_INTERNAL_SECRET`,
    `OPENROUTER_API_KEY`, `FRONTEND_URL`.
 6. **Build the frontend** with `BACKEND_URL` and `AUTH_URL`.
-7. **First Super Admin:** on the auth service host
+7. **First Manager:** on the auth service host
    `node scripts/invite-admin.js --name "Full Name" --email you@company.com`, open the printed link and choose a password.
 8. **Verify:** dataset library empty, no conversations, no projects, Admin console → Users shows one admin.
 

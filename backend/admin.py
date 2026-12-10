@@ -25,10 +25,10 @@ change is written to the audit log.
 Rules that stop privilege escalation (enforced here and again by the auth service):
 
 * nobody changes their own role, suspends themselves or edits their own overrides;
-* administrators (admin, super admin) are only changed, suspended, reset or
-  signed out by someone holding ``roles:manage`` (a super admin);
-* the admin and super admin roles are only assigned by a super admin;
-* the last active super admin (or, before one exists, the last active admin)
+* administrators (admin, manager) are only changed, suspended, reset or
+  signed out by someone holding ``roles:manage`` (a manager);
+* the admin and manager roles are only assigned by a manager;
+* the last active manager (or, before one exists, the last active admin)
   cannot be demoted or suspended.
 """
 
@@ -153,7 +153,7 @@ def overview(admin=Depends(_session("admin_analytics:read"))):
         "kpis": {
             "users": total_users,
             "disabled_users": disabled,
-            "admins": role_counts["admin"] + role_counts["super_admin"],
+            "admins": role_counts["admin"] + role_counts["manager"],
             "active_today": len(active_today),
             "active_7d": len(active_week),
             "questions_today": per_day[today]["messages"],
@@ -239,10 +239,10 @@ def _would_orphan(docs, username):
     if target["disabled"] or not permissions.is_privileged(target["role"]):
         return False
     others = [d for d in docs if d["username"] != username and not d["disabled"]]
-    if any(d["role"] == "super_admin" for d in others):
+    if any(d["role"] == "manager" for d in others):
         return False
-    # No other super admin: a super admin must stay; an admin may go only if another admin stays.
-    return target["role"] == "super_admin" or not any(d["role"] == "admin" for d in others)
+    # No other manager: a manager must stay; an admin may go only if another admin stays.
+    return target["role"] == "manager" or not any(d["role"] == "admin" for d in others)
 
 
 def _require_manageable(actor, target, what):
@@ -252,7 +252,7 @@ def _require_manageable(actor, target, what):
         raise _bad("self_change", f"You can't {what} your own account here.")
     if not permissions.can_administer(actor, target["role"]):
         _audit(actor, "access.denied", target["username"], {"attempt": what}, outcome="denied")
-        raise permissions.forbidden("Only a super admin can change an administrator's account.")
+        raise permissions.forbidden("Only a manager can change an admin's or a manager's account.")
 
 
 def _public_user(doc, actor, usage_14d, last_day, conversations, artifact_counts, key_counts):
@@ -361,7 +361,7 @@ def update_user(username: str, payload: UserPatch, request: Request, admin=Depen
             _audit(admin, "user.role_change", username, {"from": doc["role"], "to": payload.role}, outcome="denied")
             raise
         if permissions.rank(payload.role) < permissions.rank(doc["role"]) and _would_orphan(docs, username):
-            raise _bad("last_admin", "The workspace needs at least one active super admin or administrator.")
+            raise _bad("last_admin", "The workspace needs at least one active manager or admin.")
         _forward(request, "role", {"email": username, "role": payload.role}, "Could not change the role.")
         users.update_one({"username": username}, {"$set": {"role": payload.role}})
         _audit(admin, "user.role_change", username, {"from": doc["role"], "to": payload.role})
@@ -372,7 +372,7 @@ def update_user(username: str, payload: UserPatch, request: Request, admin=Depen
         _require_manageable(admin, doc, "suspend")
         if payload.disabled:
             if _would_orphan(docs, username):
-                raise _bad("last_admin", "The workspace needs at least one active super admin or administrator.")
+                raise _bad("last_admin", "The workspace needs at least one active manager or admin.")
             # Suspending signs the person out everywhere; their API keys stop too.
             _forward(request, "ban", {"email": username}, "Could not suspend the account.")
             keys = revoke_api_keys(username)
@@ -388,7 +388,7 @@ def update_user(username: str, payload: UserPatch, request: Request, admin=Depen
         if payload.plan not in PLANS:
             raise _bad("unknown_plan", "Unknown plan.")
         if username != admin["username"] and not permissions.can_administer(admin, doc["role"]):
-            raise permissions.forbidden("Only a super admin can change an administrator's account.")
+            raise permissions.forbidden("Only a manager can change an admin's or a manager's account.")
         users.update_one({"username": username}, {"$set": {"plan": payload.plan}}, upsert=False)
         _audit(admin, "user.plan_change", username, {"plan": payload.plan})
         doc["plan"] = changes["plan"] = payload.plan
@@ -410,7 +410,7 @@ def user_sessions(username: str, request: Request, admin=Depends(_session("sessi
 
     doc = _find(_accounts(request), username)
     if username != admin["username"] and not permissions.can_administer(admin, doc["role"]):
-        raise permissions.forbidden("Only a super admin can see an administrator's sessions.")
+        raise permissions.forbidden("Only a manager can see an admin's or a manager's sessions.")
     status, body = better_auth.call("POST", "/internal/users/sessions", request, {"email": username})
     if status != 200:
         better_auth.raise_for(status, body, "Could not load the sessions.")
@@ -456,7 +456,7 @@ def set_permissions(username: str, payload: Overrides, request: Request,
         raise _bad("unknown_permission", f"Unknown permission: {', '.join(unknown[:5])}.")
     role_only = sorted(set(payload.grants) & permissions.ROLE_ONLY)
     if role_only:
-        raise _bad("role_only", f"{', '.join(role_only)} can only come from the super admin role.", 403)
+        raise _bad("role_only", f"{', '.join(role_only)} can only come from the manager role.", 403)
     grants = permissions.clean_overrides(payload.grants, grantable_only=True)
     denies = permissions.clean_overrides(payload.denies)
     result = users.update_one({"username": username}, {"$set": {"perm_grants": grants, "perm_denies": denies}})
@@ -552,7 +552,7 @@ def create_invite(payload: NewInvite, request: Request, admin=Depends(_session("
         raise _bad("invalid_role", "Unknown role.")
     if payload.role not in permissions.assignable_roles(admin):
         _audit(admin, "invite.create", payload.name, {"role": payload.role}, outcome="denied")
-        raise permissions.forbidden("Only a super admin can invite an admin or super admin.")
+        raise permissions.forbidden("Only a manager can invite an admin or a manager.")
     body_in = {"name": payload.name, "role": payload.role}
     if payload.email and payload.email.strip():
         body_in["email"] = payload.email.strip().lower()

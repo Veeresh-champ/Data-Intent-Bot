@@ -74,9 +74,9 @@ services:
       # true: anyone may create an account (own empty workspace); false: invite links only
       - key: SELF_SIGNUP
         value: "false"
-      # A password sign-in needs a confirmed address. Set it to true only once
-      # BREVO_API_KEY and MAIL_FROM work: Render's free plan blocks SMTP, and
-      # without a way to send the link nobody could confirm and sign in.
+      # Off: signing in is just email + password, no emailed link. Email is used
+      # for "Forgot password?" and invitations. If set to true, BREVO_API_KEY and
+      # MAIL_FROM must work (Render's free plan blocks SMTP).
       - key: EMAIL_VERIFICATION
         value: "false"
       # Email over HTTPS (works on the free plan). See docs/SIGN_IN_SETUP_AND_USAGE.md.

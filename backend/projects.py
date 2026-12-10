@@ -112,7 +112,7 @@ def bootstrap_defaults():
 # --------------------------------------------------
 
 def is_admin(user):
-    """Full control of every dataset (the admin and super admin roles)."""
+    """Full control of every dataset (the admin and manager roles)."""
 
     return bool(user) and permissions.has(user, "datasets:manage")
 

@@ -21,7 +21,7 @@ def admin_client(app_client, user):
     admin.audit_log.delete_many({})
 
 
-def test_analysts_can_neither_view_nor_manage_users(logged_in):
+def test_users_can_neither_view_nor_manage_users(logged_in):
     # The user list, audit log and workspace overview are administrator data.
     for url in ("/api/admin/overview", "/api/admin/users", "/api/admin/audit", "/api/admin/analytics",
                 "/api/admin/roles", "/api/admin/invites", "/api/admin/auth-events"):
@@ -29,7 +29,7 @@ def test_analysts_can_neither_view_nor_manage_users(logged_in):
     assert logged_in.patch("/api/admin/users/tester", json={"role": "admin"}).status_code == 403
     assert logged_in.post("/api/admin/users/tester/sessions/revoke").status_code == 403
     assert logged_in.put("/api/admin/users/tester/permissions", json={"grants": ["users:read"]}).status_code == 403
-    assert logged_in.post("/api/admin/invites", json={"name": "X", "role": "viewer"}).status_code == 403
+    assert logged_in.post("/api/admin/invites", json={"name": "X", "role": "user"}).status_code == 403
 
 
 def test_overview_shape(admin_client):
@@ -56,18 +56,22 @@ def test_update_and_audit(admin_client):
     assert admin_client.post("/api/admin/users", json={"username": "newbie", "password": "long-enough-pw"}).status_code == 405
     assert admin_client.post("/api/admin/users/tester/password", json={"new_password": "long-enough-pw"}).status_code in (404, 405)
 
-    updated = admin_client.patch("/api/admin/users/tester", json={"role": "data_manager", "plan": "team"}).json()
-    assert updated["role"] == "data_manager" and updated["plan"] == "team"
-    assert users.find_one({"username": "tester"})["role"] == "data_manager"
+    # An admin may not hand out the admin role; a manager may.
+    assert admin_client.patch("/api/admin/users/tester", json={"role": "admin"}).status_code == 403
+    users.update_one({"username": "boss"}, {"$set": {"role": "manager"}})
+    updated = admin_client.patch("/api/admin/users/tester", json={"role": "admin", "plan": "team"}).json()
+    assert updated["role"] == "admin" and updated["plan"] == "team"
+    assert users.find_one({"username": "tester"})["role"] == "admin"
 
     body = admin_client.get("/api/admin/audit").json()
     actions = [event["action"] for event in body["events"]]
     assert actions[:2] == ["user.plan_change", "user.role_change"]
     event = body["events"][1]
-    assert event["actor"] == "boss" and event["actor_role"] == "admin" and event["target"] == "tester"
-    assert event["details"] == {"from": "analyst", "to": "data_manager"} and event["outcome"] == "success"
+    assert event["actor"] == "boss" and event["actor_role"] == "manager" and event["target"] == "tester"
+    assert event["details"] == {"from": "user", "to": "admin"} and event["outcome"] == "success"
     assert event["category"] == "users" and event["ip"]
-    admin_client.patch("/api/admin/users/tester", json={"role": "analyst", "plan": "free"})
+    admin_client.patch("/api/admin/users/tester", json={"role": "user", "plan": "free"})
+    users.update_one({"username": "boss"}, {"$set": {"role": "admin"}})
 
 
 def test_disable_signs_the_user_out(admin_client, user):
@@ -85,10 +89,10 @@ def test_disable_signs_the_user_out(admin_client, user):
 
 
 def test_admin_cannot_lock_themselves_out(admin_client):
-    users.update_many({"role": {"$in": ["admin", "super_admin"]}, "username": {"$ne": "boss"}},
-                      {"$set": {"role": "analyst"}})
+    users.update_many({"role": {"$in": ["admin", "manager"]}, "username": {"$ne": "boss"}},
+                      {"$set": {"role": "user"}})
     assert admin_client.patch("/api/admin/users/boss", json={"disabled": True}).status_code == 400
-    assert admin_client.patch("/api/admin/users/boss", json={"role": "analyst"}).status_code == 400
+    assert admin_client.patch("/api/admin/users/boss", json={"role": "user"}).status_code == 400
 
 
 def test_admin_sees_sessions_and_activity(admin_client, user):

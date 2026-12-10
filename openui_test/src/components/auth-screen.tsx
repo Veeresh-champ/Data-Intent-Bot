@@ -12,11 +12,9 @@ import { useLocalStorage } from "@/lib/use-browser";
 /**
  * Sign-in, sign-up and "forgot password" (Better Auth, see auth-service/).
  *
- *  - Email + password. With email verification on, a new address must be
- *    confirmed with an emailed link before the first sign-in.
- *  - Email code (EMAIL_CODE_SIGNIN=true): enter your email, a 6-digit code is
- *    emailed, type it, you are in. Also the second step after a password when
- *    EMAIL_CODE_REQUIRED=true, next to authenticator-app and backup codes.
+ *  - Email + password: a normal sign-in, no emailed link. (Only when the
+ *    operator sets EMAIL_VERIFICATION=true must a new address first be
+ *    confirmed with an emailed link.)
  *  - "Continue with Google / Microsoft" and passkeys, shown only when
  *    configured on the auth service.
  *  - "Forgot password?" emails a single-use link. The answer is the same
