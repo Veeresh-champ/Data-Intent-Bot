@@ -12,7 +12,7 @@ export const authFetch: typeof fetch = async (input, init) => {
   return response;
 };
 
-export type Role = "viewer" | "analyst" | "data_manager" | "admin" | "super_admin";
+export type Role = "user" | "admin" | "manager";
 
 export type SessionUser = {
   /** Stable account key: the person's email address. */
@@ -29,15 +29,13 @@ export type SessionUser = {
 };
 
 export const ROLE_LABELS: Record<string, string> = {
-  viewer: "Viewer",
-  analyst: "Analyst",
-  data_manager: "Data Manager",
+  user: "User",
   admin: "Admin",
-  super_admin: "Super Admin",
+  manager: "Manager",
 };
 
 export function roleLabel(role: string | undefined | null): string {
-  return (role && ROLE_LABELS[role]) || "Viewer";
+  return (role && ROLE_LABELS[role]) || "User";
 }
 
 /** Does the signed-in person hold this permission? The server checks again on every call. */

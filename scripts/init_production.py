@@ -38,14 +38,14 @@ def main(argv=None):
 
     # Imported after the checks: backend modules connect on import.
     from backend import (account, admin_analytics, agent_api, artifacts, audit, auth, data_catalog, explorer,
-                         feedback, monitors, projects, saved_questions, threads)
+                         feedback, monitors, projects, threads)
     from backend.config import INTERNAL_COLLECTIONS
     from backend.db import db, ping
 
     ping()
     if not args.check:
         for module in (auth, audit, admin_analytics, threads, account, feedback, artifacts, data_catalog,
-                       explorer, projects, agent_api, monitors, saved_questions):
+                       explorer, projects, agent_api, monitors):
             module.ensure_indexes()
 
     names = sorted(db.list_collection_names())

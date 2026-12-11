@@ -55,9 +55,9 @@ FastAPI ──GET /internal/session (shared secret, cookie forwarded)──► a
 
 ## Account lifecycle
 
-1. **First Super Admin.** From the server shell only:
+1. **First Manager** (full access). From the server shell only:
    `node --env-file=.env scripts/invite-admin.js --name "Full Name" --email you@company.com`, or
-   `scripts/bootstrap-super-admin.js --email ...` for an existing account. Registering first gives no
+   `scripts/bootstrap-manager.js --email ...` for an existing account. Registering first gives no
    privileges.
 2. **Invite.** *Admin console → People → Invite*: a name, a role the inviter may assign, and optionally
    the person's email (the link is then emailed and only works for that address).

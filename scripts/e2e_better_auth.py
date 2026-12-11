@@ -124,15 +124,15 @@ def run_flow(admin_email, with_llm):
     check("no passkeys or company login unless configured, and no emailed-code step at all",
           "email_code" not in options and options.get("providers") == [] and options.get("passkeys") is False, options)
 
-    print("\nFirst super admin (one-time invite from the server shell, never 'first to register')")
+    print("\nFirst manager (one-time invite from the server shell, never 'first to register')")
     env = {**os.environ, **auth_env()}
     out = subprocess.run(["node", "scripts/invite-admin.js", "--name", "E2E Admin", "--email", admin_email],
                          cwd=ROOT / "auth-service", env=env, capture_output=True, text=True, timeout=60)
     link = out.stdout.strip().splitlines()[-1] if out.returncode == 0 else ""
     check("invite-admin script prints a one-time link", link.startswith(f"{FRONTEND}/invite#"), out.stderr[-300:])
     inspect = browser.post("/api/auth/onboarding/invite", json={"token": token_of(link)})
-    check("invite link is valid and carries the super admin role",
-          inspect.status_code == 200 and inspect.json().get("role") == "super_admin", inspect.text)
+    check("invite link is valid and carries the manager role",
+          inspect.status_code == 200 and inspect.json().get("role") == "manager", inspect.text)
     other = client().post("/api/auth/onboarding/accept",
                           json={"token": token_of(link), "email": "someone.else@example.test", "password": PASSWORD_ADMIN})
     check("the invite cannot be used with a different email", other.status_code == 403, other.text[:200])
@@ -146,14 +146,14 @@ def run_flow(admin_email, with_llm):
     check("the same invite link cannot be used twice", reuse.status_code in (404, 409), reuse.status_code)
 
     me = browser.get("/api/session").json().get("user", {})
-    check("backend sees the super admin by email", me.get("username") == admin_email.lower() and me.get("role") == "super_admin", me)
+    check("backend sees the manager by email", me.get("username") == admin_email.lower() and me.get("role") == "manager", me)
     check("app home opens when signed in", browser.get("/").status_code == 200)
 
     print("\nEmpty workspace (no old data)")
     check("no datasets", browser.get("/api/explorer/datasets").json().get("datasets") == [])
     check("no conversations", browser.get("/api/threads/get").json().get("threads") == [])
     check("no artifacts", browser.get("/api/artifacts").json().get("artifacts", []) == [])
-    groups = browser.get("/api/saved-questions/suggestions").json()
+    groups = browser.get("/api/suggestions").json()
     check("no starter questions built from old data", not groups.get("groups"), groups)
     check("no sample projects", browser.get("/api/projects").json().get("projects", []) == [])
     check("no built-in datasets (their endpoint is gone)", browser.get("/api/datasets").status_code == 404)
@@ -197,8 +197,8 @@ def run_flow(admin_email, with_llm):
           {"completed", "failed"} <= {j["status"] for j in jobs}
           and any(j["status"] == "failed" and (j.get("error") or {}).get("stage") == "validating" for j in jobs), str(jobs)[:300])
 
-    print("\nSecond person (analyst) and data isolation")
-    invite = browser.post("/api/admin/invites", json={"name": "Tom", "role": "analyst", "email": TOM_EMAIL})
+    print("\nSecond person (user) and data isolation")
+    invite = browser.post("/api/admin/invites", json={"name": "Tom", "role": "user", "email": TOM_EMAIL})
     check("admin creates an invite for Tom's address", invite.status_code == 201, invite.text[:200])
     check("the invite is emailed to Tom", emailed_link("invite", TOM_EMAIL) == invite.json().get("url"))
     tom = client()
@@ -206,17 +206,17 @@ def run_flow(admin_email, with_llm):
                         json={"token": token_of(invite.json()["url"]), "email": TOM_EMAIL, "password": PASSWORD_TOM})
     check("Tom accepts and is signed in", accepted.status_code == 200 and tom.get("/api/session").status_code == 200,
           accepted.text[:200])
-    check("Tom is an analyst", tom.get("/api/session").json()["user"]["role"] == "analyst")
+    check("Tom is a user", tom.get("/api/session").json()["user"]["role"] == "user")
     tom_sets = [d.get("name") for d in tom.get("/api/explorer/datasets").json().get("datasets", [])]
     check("Tom cannot see the admin's private upload", name not in tom_sets, tom_sets)
     check("Tom cannot read its rows by name", tom.get(f"/api/explorer/{name}/rows").status_code in (403, 404))
-    tom_suggestions = tom.get("/api/saved-questions/suggestions").json().get("groups", [])
+    tom_suggestions = tom.get("/api/suggestions").json().get("groups", [])
     check("Tom's start screen is empty: no suggestions from the admin's datacards", tom_suggestions == [], tom_suggestions)
-    own_suggestions = browser.get("/api/saved-questions/suggestions").json().get("groups", [])
+    own_suggestions = browser.get("/api/suggestions").json().get("groups", [])
     check("the uploader's start screen fills in from their own datacards", {g["dataset"] for g in own_suggestions} >= {name}, own_suggestions)
     check("Tom cannot open the admin console", tom.get("/api/admin/overview").status_code == 403)
     check("Tom cannot create invites", tom.post("/api/admin/invites", json={"name": "X", "role": "admin"}).status_code == 403)
-    check("an analyst cannot open the agent map (agents:read)", tom.get("/api/admin/agents").status_code == 403)
+    check("a user cannot open the agent map (agents:read)", tom.get("/api/admin/agents").status_code == 403)
     check("Tom can open the data catalog, scoped to his own data",
           name not in {d["name"] for d in tom.get("/api/projects").json().get("unassigned", [])})
     tom_up = tom.post("/api/catalog/upload", files={"file": ("tom_pipeline.csv", io.BytesIO(b"deal,amount\nA,10\nB,20\n"), "text/csv")})
@@ -225,17 +225,17 @@ def run_flow(admin_email, with_llm):
     admin_sees = {d.get("name") for d in browser.get("/api/explorer/datasets").json().get("datasets", [])}
     check("the admin (boss) does not see Tom's private datacard either", tom_name and tom_name not in admin_sees)
     check("nor in the admin's start-screen suggestions",
-          tom_name not in {g["dataset"] for g in browser.get("/api/saved-questions/suggestions").json().get("groups", [])})
+          tom_name not in {g["dataset"] for g in browser.get("/api/suggestions").json().get("groups", [])})
     thread = browser.post("/api/threads/create", json={"messages": []}).json()["id"]
     check("Tom cannot open the admin's conversation", tom.get(f"/api/threads/get/{thread}").status_code == 404)
 
     print("\nRoles, password links, sign-out")
-    promote = browser.patch(f"/api/admin/users/{TOM_EMAIL}", json={"role": "data_manager"})
-    check("admin makes Tom a data manager", promote.status_code == 200, promote.text[:200])
+    promote = browser.patch(f"/api/admin/users/{TOM_EMAIL}", json={"role": "admin"})
+    check("the manager makes Tom an admin", promote.status_code == 200, promote.text[:200])
     time.sleep(11)  # backend trusts a verified session for 10 s
-    check("data manager can read the admin console", tom.get("/api/admin/overview").status_code == 200)
-    check("data manager still cannot change users",
-          tom.patch(f"/api/admin/users/{admin_email}", json={"role": "analyst"}).status_code == 403)
+    check("an admin can read the admin console", tom.get("/api/admin/overview").status_code == 200)
+    check("an admin cannot change the manager",
+          tom.patch(f"/api/admin/users/{admin_email}", json={"role": "user"}).status_code == 403)
     reset = browser.post(f"/api/admin/users/{TOM_EMAIL}/reset-link")
     check("admin creates a password link", reset.status_code == 201, reset.text[:200])
     done = client().post("/api/auth/onboarding/reset", json={"token": token_of(reset.json()["url"]), "password": PASSWORD_TOM + "-new"})
@@ -285,7 +285,7 @@ def run_flow(admin_email, with_llm):
     check("the emailed link confirms the address and signs them in",
           verified.status_code in (302, 307) and newbie.get("/api/session").status_code == 200, verified.text[:200])
     me_new = newbie.get("/api/session").json().get("user", {})
-    check("new accounts are analysts, never admins", me_new.get("role") == "analyst", me_new)
+    check("new accounts are users, never admins", me_new.get("role") == "user", me_new)
     check("their workspace starts empty (no one else's data)",
           newbie.get("/api/explorer/datasets").json().get("datasets") == [], newbie.get("/api/explorer/datasets").text[:200])
     check("no one else's conversations", newbie.get("/api/threads/get").json().get("threads") == [])
@@ -293,7 +293,7 @@ def run_flow(admin_email, with_llm):
     eve = client().post("/api/auth/sign-up/email", json={"name": "E", "email": "eve.e2e@example.test", "password": PASSWORD_NEW,
                                                           "role": "admin"})
     eve_doc = MongoClient("mongodb://127.0.0.1:27017")[AUTH_DB]["user"].find_one({"email": "eve.e2e@example.test"}) or {}
-    check("sign-up cannot choose its own role", eve.status_code == 400 or eve_doc.get("role") in (None, "analyst"),
+    check("sign-up cannot choose its own role", eve.status_code == 400 or eve_doc.get("role") in (None, "user"),
           (eve.status_code, eve_doc.get("role")))
 
     print("\nNo second step: the standard Better Auth email + password flow")

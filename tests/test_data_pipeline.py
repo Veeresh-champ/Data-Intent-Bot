@@ -15,6 +15,8 @@ from tests.authkit import create_user, sessions
 OWNER = {"username": "carduploader", "password": "owner-password-123"}
 OTHER = {"username": "cardneighbour", "password": "other-password-123"}
 VIEWER = {"username": "cardviewer", "password": "viewer-password-123"}
+READ_ONLY_DENIES = ["datasets:create", "datasets:update", "datasets:delete", "datasets:share",
+                    "exports:create", "monitors:manage"]
 CSV = "Company Name,Country,Revenue\nAcme,USA,$1.2M\nBeta,INDIA,300K\nGamma,CANADA,\n".encode()
 
 
@@ -22,9 +24,11 @@ CSV = "Company Name,Country,Revenue\nAcme,USA,$1.2M\nBeta,INDIA,300K\nGamma,CANA
 def clients(mongo):
     import backend.main as main
 
-    for account, role in ((OWNER, "analyst"), (OTHER, "analyst"), (VIEWER, "viewer")):
+    for account in (OWNER, OTHER, VIEWER):
         users.delete_many({"username": account["username"]})
-        create_user(account["username"], account["password"], account["username"].title(), role=role)
+        create_user(account["username"], account["password"], account["username"].title(), role="user")
+    # A read-only user: a manager denied them uploading and exporting.
+    users.update_one({"username": VIEWER["username"]}, {"$set": {"perm_denies": READ_ONLY_DENIES}})
     made = {}
     with TestClient(main.app) as owner, TestClient(main.app) as other, TestClient(main.app) as viewer:
         for client, account in ((owner, OWNER), (other, OTHER), (viewer, VIEWER)):
@@ -242,7 +246,7 @@ def test_viewers_can_compare_shared_data_but_not_download_files(clients):
     assert upload(clients["owner"], "cards.csv", CSV, name="cards", visibility="everyone").status_code == 201
     assert clients["viewer"].get("/api/catalog/cards/compare").status_code == 200
     assert clients["viewer"].get("/api/catalog/cards/original").status_code == 403
-    assert clients["other"].get("/api/catalog/cards/original").status_code == 200  # analysts may export
+    assert clients["other"].get("/api/catalog/cards/original").status_code == 200  # users may export
 
 
 def test_deleting_a_dataset_removes_its_originals_but_not_shared_ones(clients):

@@ -3,7 +3,6 @@
 import { useEffect } from "react";
 import { AgentInterface, useNav } from "@openuidev/react-ui";
 import {
-  BookOpen,
   ChevronDown,
   Database,
   Lightbulb,
@@ -17,7 +16,6 @@ import {
   ShieldCheck,
   Sun,
   Table2,
-  Target,
   Workflow,
 } from "lucide-react";
 
@@ -34,21 +32,14 @@ export const TOOL_ROUTES = {
   insights: "insights",
   autoInsights: "auto-insights",
   monitors: "monitors",
-  opportunities: "opportunities",
   geo: "geo",
   catalog: "catalog",
-  prompts: "prompts",
   settings: "settings",
   admin: "admin",
   agents: "agents",
   integrations: "integrations",
   connections: "connections",
 } as const;
-
-/** Chat: saved and suggested questions live next to the conversations they start. */
-const CHAT_TOOLS = [
-  { path: TOOL_ROUTES.prompts, label: "Prompt library", icon: <BookOpen size={16} /> },
-];
 
 /** The data itself: what exists (and uploading more), and its rows. */
 const DATA_TOOLS = [
@@ -59,7 +50,6 @@ const DATA_TOOLS = [
 /** What the data says. Insights holds Overview, Automated insights, KPI monitors and Maps as tabs. */
 const ANALYTICS_TOOLS = [
   { path: TOOL_ROUTES.insights, label: "Insights", icon: <Lightbulb size={16} /> },
-  { path: TOOL_ROUTES.opportunities, label: "Opportunities", icon: <Target size={16} /> },
   { path: TOOL_ROUTES.lab, label: "Analytics lab", icon: <Orbit size={16} /> },
 ];
 
@@ -173,11 +163,6 @@ export function renderSidebar({
           >
             Search chats
           </AgentInterface.SidebarItem>
-          {user && CHAT_TOOLS.map((tool) => (
-            <AgentInterface.SidebarItem key={tool.path} icon={tool.icon} path={tool.path}>
-              {tool.label}
-            </AgentInterface.SidebarItem>
-          ))}
         </div>
       </div>
 
@@ -202,7 +187,7 @@ export function renderSidebar({
         <AgentInterface.ArtifactNav className="qc-side-artifacts" />
       </SideSection>
 
-      {/* Viewers and analysts never see this section; data managers see only the console. */}
+      {/* Users never see this section; admins and managers do. */}
       {user && ADMIN_TOOLS.some((tool) => can(user, ROUTE_PERMISSIONS[tool.path] ?? "system:manage")) && (
         <SideSection id="admin" label="Admin">
           {ADMIN_TOOLS.filter((tool) => can(user, ROUTE_PERMISSIONS[tool.path] ?? "system:manage")).map((tool) => (
@@ -230,7 +215,7 @@ export function renderSidebar({
             <strong title={user.email ?? user.display_name}>{user.display_name}</strong>
             {/* The role comes from the server (Better Auth); this badge only shows it. */}
             <span
-              className={`qc-role-badge qc-role-badge--${ROLE_LABELS[user.role] ? user.role : "viewer"}`}
+              className={`qc-role-badge qc-role-badge--${ROLE_LABELS[user.role] ? user.role : "user"}`}
               title="Your role is set by an administrator"
             >
               {user.role_label ?? roleLabel(user.role)}

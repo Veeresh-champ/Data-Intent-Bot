@@ -20,7 +20,6 @@ import { dataInsightsRenderer, geoMapRenderer, opportunitiesRenderer, visualAnal
 import { reportRenderer } from "@/components/report-artifact";
 import { webResearchRenderer } from "@/components/research-card";
 import { InsightsHub } from "@/components/tools/insights-hub";
-import { OpportunitiesPage } from "@/components/tools/opportunities-page";
 import { QueryableAssistantMessage } from "@/components/assistant-message";
 import { renderSidebar, SettingsButton, TOOL_ROUTES } from "@/components/app-sidebar";
 import { artifactRenderers as queryRenderers } from "@/components/query-inspector";
@@ -32,7 +31,6 @@ import { AgentConnectionsPage } from "@/components/tools/agent-connections-page"
 import { AnalyticsLabPage } from "@/components/tools/analytics-lab-page";
 import { CatalogPage } from "@/components/tools/catalog-page";
 import { DataExplorerPage } from "@/components/tools/data-explorer-page";
-import { PromptsPage } from "@/components/tools/prompts-page";
 import { SearchPage } from "@/components/tools/search-page";
 import { SettingsPage } from "@/components/tools/settings-page";
 import { Backdrop } from "@/components/backdrop";
@@ -188,7 +186,7 @@ export default function CloudChat() {
     if (!user) return;
     let cancelled = false;
     const refresh = async () => {
-      const response = await authFetch("/api/saved-questions/suggestions");
+      const response = await authFetch("/api/suggestions");
       if (!response.ok || cancelled) return;
       const data = (await response.json()) as { groups: { dataset: string; label: string; questions: string[] }[] };
       if (cancelled) return;
@@ -308,9 +306,6 @@ export default function CloudChat() {
           <AgentInterface.Route path={TOOL_ROUTES.insights}>
             <InsightsHub />
           </AgentInterface.Route>
-          <AgentInterface.Route path={TOOL_ROUTES.opportunities}>
-            <OpportunitiesPage />
-          </AgentInterface.Route>
           {/* Former sidebar pages: their keys still open the matching Insights tab. */}
           <AgentInterface.Route path={TOOL_ROUTES.autoInsights}>
             <InsightsHub initialTab="automated" />
@@ -323,9 +318,6 @@ export default function CloudChat() {
           </AgentInterface.Route>
           <AgentInterface.Route path={TOOL_ROUTES.catalog}>
             <CatalogPage isAdmin={can(user, "projects:manage")} />
-          </AgentInterface.Route>
-          <AgentInterface.Route path={TOOL_ROUTES.prompts}>
-            <PromptsPage />
           </AgentInterface.Route>
           <AgentInterface.Route path={TOOL_ROUTES.agents}>
             <Restricted user={user} permission="agents:read"><AgentMapPage /></Restricted>

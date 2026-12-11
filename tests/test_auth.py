@@ -34,7 +34,7 @@ def test_health_is_public(app_client):
 
 def test_session_carries_role_and_permissions(logged_in):
     user = logged_in.get("/api/session").json()["user"]
-    assert user["username"] == "tester" and user["role"] == "analyst" and user["role_label"] == "Analyst"
+    assert user["username"] == "tester" and user["role"] == "user" and user["role_label"] == "User"
     assert "datasets:create" in user["permissions"] and "users:read" not in user["permissions"]
     assert user["auth"] == "session"
 

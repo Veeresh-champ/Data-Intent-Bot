@@ -22,13 +22,11 @@ const MANAGE_PEOPLE = {
   session: ["list", "revoke", "delete"],
 };
 export const roles = {
-  viewer: ac.newRole({ user: [], session: [] }),
-  analyst: ac.newRole({ user: [], session: [] }),
-  data_manager: ac.newRole({ user: ["list", "get"], session: ["list"] }),
+  user: ac.newRole({ user: [], session: [] }),
   admin: ac.newRole(MANAGE_PEOPLE),
-  // Which accounts an admin may touch (never administrators) is enforced in
-  // server.js on top of these statements; only a super admin may delete an account.
-  super_admin: ac.newRole({ ...MANAGE_PEOPLE, user: [...MANAGE_PEOPLE.user, "delete"] }),
+  // Which accounts an admin may touch (users only) is enforced in server.js on
+  // top of these statements; only a manager may delete an account.
+  manager: ac.newRole({ ...MANAGE_PEOPLE, user: [...MANAGE_PEOPLE.user, "delete"] }),
 };
 
 /** Names of the single sign-on providers that are configured. */
@@ -78,7 +76,7 @@ export function createAuth(config, db, client) {
     emailAndPassword: {
       enabled: true,
       // Invite-only unless SELF_SIGNUP is on. New accounts always get the
-      // "analyst" role (the admin plugin does not accept a role from sign-up).
+      // "user" role (the admin plugin does not accept a role from sign-up).
       disableSignUp: !config.selfSignup,
       minPasswordLength: MIN_PASSWORD,
       maxPasswordLength: MAX_PASSWORD,

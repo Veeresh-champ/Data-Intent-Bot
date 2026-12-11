@@ -19,7 +19,7 @@ from backend.config import production_problems, settings
 from backend.db import ping, project_scope
 from backend.guardrails import GuardrailViolation, check_question
 from backend import dashboard, insights, project_lab
-from backend import auto_insights, monitors, saved_questions, web_research
+from backend import ai_briefing, auto_insights, monitors, suggestions, web_research
 from backend.langchain_agent import run_langchain_agent
 from backend.jev_router import route_question
 from backend.observability import logger, metrics_snapshot
@@ -65,7 +65,7 @@ app.include_router(agent_api.admin_router)
 app.include_router(a2a.router)
 app.include_router(agent_playground.router)
 app.include_router(monitors.router)
-app.include_router(saved_questions.router)
+app.include_router(suggestions.router)
 
 executor = ThreadPoolExecutor(max_workers=4)
 
@@ -88,7 +88,6 @@ def startup():
         projects.ensure_indexes()
         agent_api.ensure_indexes()
         monitors.ensure_indexes()
-        saved_questions.ensure_indexes()
         # Demo projects for the bundled sample datasets: off unless asked for,
         # so a fresh deployment starts with an empty library.
         created = projects.bootstrap_defaults() if settings.seed_sample_projects else 0
@@ -357,15 +356,51 @@ async def analytics_dataset_lab(collection: str, project: str | None = None, use
 
 
 @app.get("/api/insights/auto")
-async def automatic_insights(collection: str, project: str | None = None, user=Depends(permissions.require("analytics:read"))):
-    """Ranked insights discovered from every record of one dataset the user may read."""
+async def automatic_insights(collection: str, project: str | None = None, views: bool = False,
+                             user=Depends(permissions.require("analytics:read"))):
+    """Ranked insights discovered from every record of one dataset the user may read.
+
+    ``views=1`` adds the descriptive cards (one per kind, new chart types);
+    clients that do not ask get only the pattern insights, as before.
+    """
 
     allowed = await asyncio.to_thread(projects.allowed_collections, user, project or None)
     if collection not in allowed:
         raise HTTPException(status_code=404, detail={"code": "not_available",
                                                      "message": "This dataset is not available to you."})
     with project_scope(allowed):
-        return await asyncio.to_thread(_data_call, auto_insights.analyze, collection)
+        return await asyncio.to_thread(_data_call, auto_insights.analyze, collection, descriptive=views)
+
+
+def _briefing_for(collection, view):
+    """Findings of one page (insights or lab analytics) turned into an AI briefing."""
+
+    from backend.dashboard import _label_of
+
+    if view == "lab":
+        result = project_lab.dataset_lab(collection)
+        findings, rows = result.get("analytics") or [], None
+        if result.get("kpis"):
+            rows = int(result["kpis"][0]["value"])
+    else:
+        result = auto_insights.analyze(collection)
+        findings, rows = result["insights"], result["rows_analyzed"]
+    return ai_briefing.briefing(_label_of(collection), findings, rows)
+
+
+@app.get("/api/insights/briefing")
+async def insights_briefing(collection: str, project: str | None = None, view: str = "insights",
+                            user=Depends(permissions.require("analytics:read"))):
+    """A short AI summary of the computed findings; the model never sees a record."""
+
+    allowed = await asyncio.to_thread(projects.allowed_collections, user, project or None)
+    if collection not in allowed:
+        raise HTTPException(status_code=404, detail={"code": "not_available",
+                                                     "message": "This dataset is not available to you."})
+    if settings.openrouter_api_key:
+        check_rate_limit(user)  # the AI call costs money; the computed fallback does not
+    with project_scope(allowed):
+        return await asyncio.to_thread(_data_call, _briefing_for, collection, "lab" if view == "lab" else "insights")
 
 
 @app.get("/api/research/status")

@@ -131,21 +131,21 @@ npm install
 npm run dev
 ```
 
-Open **<http://localhost:3000>** and sign in. With `SELF_SIGNUP=true` in `auth-service/.env` anyone can click **Create account** (they become an Analyst with an empty private workspace); otherwise accounts come from invite links.
+Open **<http://localhost:3000>** and sign in. With `SELF_SIGNUP=true` in `auth-service/.env` anyone can click **Create account** (they become a User with an empty private workspace); otherwise accounts come from invite links.
 
 > **Windows shortcut:** `powershell -ExecutionPolicy Bypass -File start.ps1` starts MongoDB, the sign-in service, the backend and the frontend, then opens the browser. `start-fresh.ps1` does the same on new empty databases and creates `auth-service\.env` with fresh secrets. If MongoDB will not start, run `scripts\start-mongodb.ps1` once as administrator.
 
-**The first Super Admin** is never "whoever registers first". Create it from the server shell:
+**The first Manager** (full access) is never "whoever registers first". Create it from the server shell:
 
 ```bash
 cd auth-service
 # a one-time invite link (the person chooses their own password)
 node --env-file=.env scripts/invite-admin.js --name "Your Name" --email you@company.com
 # or promote an account that already exists
-node --env-file=.env scripts/bootstrap-super-admin.js --email you@company.com
+node --env-file=.env scripts/bootstrap-manager.js --email you@company.com
 ```
 
-Super Admins and Admins see **Admin console** in the sidebar (people, roles, analytics, audit log). Roles are described in [`docs/USER_ROLES_AND_PERMISSIONS.md`](docs/USER_ROLES_AND_PERMISSIONS.md), sign-in setup (Google, email) in [`docs/SIGN_IN_SETUP_AND_USAGE.md`](docs/SIGN_IN_SETUP_AND_USAGE.md). To fill the Artifacts library from conversations saved before it existed, run `python -m scripts.backfill_artifacts` once (`--dry-run` shows what it would add).
+There are three roles: **User**, **Admin** and **Manager** (full access). Admins and Managers see **Admin console** in the sidebar (people, roles, analytics, audit log). Roles are described in [`docs/USER_ROLES_AND_PERMISSIONS.md`](docs/USER_ROLES_AND_PERMISSIONS.md), sign-in setup (Google, email) in [`docs/SIGN_IN_SETUP_AND_USAGE.md`](docs/SIGN_IN_SETUP_AND_USAGE.md). To fill the Artifacts library from conversations saved before it existed, run `python -m scripts.backfill_artifacts` once (`--dry-run` shows what it would add).
 
 ---
 
@@ -156,13 +156,13 @@ cp .env.example .env              # set OPENROUTER_API_KEY
 docker compose up --build -d      # MongoDB + backend + frontend
 ```
 
-MongoDB is published on `127.0.0.1:27017` (set `MONGO_PORT` in `.env` if that port is taken). Then open <http://localhost:3000>. To create the first Super Admin inside the containers:
+MongoDB is published on `127.0.0.1:27017` (set `MONGO_PORT` in `.env` if that port is taken). Then open <http://localhost:3000>. To create the first Manager inside the containers:
 
 ```bash
 docker compose exec auth node scripts/invite-admin.js --name "Your Name" --email you@company.com
 ```
 
-For production keep `SELF_SIGNUP=false` unless you want open registration, set `EMAIL_VERIFICATION=true` with working `SMTP_*`, put HTTPS in front (cookies are then `Secure` automatically), and set `MONGODB_READONLY_URI` to a MongoDB user with only the `read` role so model-generated queries cannot write even in theory. See [`docs/security/SECURITY_AUDIT_REPORT.md`](docs/security/SECURITY_AUDIT_REPORT.md).
+For production keep `SELF_SIGNUP=false` unless you want open registration, set up Brevo or `SMTP_*` so "Forgot password?" can email its link, put HTTPS in front (cookies are then `Secure` automatically), and set `MONGODB_READONLY_URI` to a MongoDB user with only the `read` role so model-generated queries cannot write even in theory. See [`docs/security/SECURITY_AUDIT_REPORT.md`](docs/security/SECURITY_AUDIT_REPORT.md).
 
 ---
 
@@ -335,9 +335,9 @@ Intent-Bot/
 
 ## Production setup (invite-only accounts, fresh data)
 
-Every environment uses the Better Auth service in `auth-service/` (email + password with email
-verification and emailed password reset, optional Google or Microsoft sign-in, invite links, five
-roles from Viewer to Super Admin). Production starts on new, empty databases. Start here:
+Every environment uses the Better Auth service in `auth-service/` (email + password sign-in with
+emailed password reset, optional Google or Microsoft sign-in, invite links, three roles: User, Admin
+and Manager). Production starts on new, empty databases. Start here:
 
 * `docs/FRESH_DEPLOYMENT_AND_DATA_RESET.md` – step by step, plus `scripts/init_production.py` and `scripts/reset_app_data.py`
 * `docs/BETTER_AUTH_DESIGN.md`, `docs/USER_ROLES_AND_PERMISSIONS.md`, `docs/SECURITY_REVIEW.md`

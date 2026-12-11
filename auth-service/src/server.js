@@ -16,7 +16,7 @@ import { pathToFileURL } from "node:url";
 import { MongoClient } from "mongodb";
 
 import { createAuth, enabledProviders } from "./auth.js";
-import { ADMIN_ROLES, CONSOLE_ROLES, LEGACY_ROLES, loadConfig, normalizeRole, PRIVILEGED_ROLES, ROLES } from "./config.js";
+import { ADMIN_ROLES, CONSOLE_ROLES, DEFAULT_ROLE, LEGACY_ROLES, loadConfig, normalizeRole, PRIVILEGED_ROLES, ROLES, TOP_ROLE } from "./config.js";
 import { checkBrevo, checkSmtp, createMailer } from "./mailer.js";
 import { cleanName, Onboarding, OnboardingError, validateEmail, validatePassword } from "./onboarding.js";
 
@@ -130,7 +130,7 @@ export async function createApp(baseConfig = loadConfig()) {
   const auth = createAuth(config, db, transactions ? client : undefined);
   await onboarding.ensureIndexes();
   const authContext = await auth.$context;
-  // Five-role model: rename the roles of the older three-role model.
+  // Three roles (user, admin, manager): rename the roles of the earlier five-role model.
   for (const [from, to] of Object.entries(LEGACY_ROLES)) {
     await db.collection("user").updateMany({ role: from }, { $set: { role: to } });
   }
@@ -162,12 +162,12 @@ export async function createApp(baseConfig = loadConfig()) {
     return result;
   }
 
-  // Administrators (admin, super admin) are only created, changed, suspended,
-  // reset or signed out by a super admin. The backend applies the same rule
-  // before it calls us; this is the second lock.
-  function requireSuperAdminFor(actor, role, what) {
-    if (PRIVILEGED_ROLES.includes(normalizeRole(role)) && normalizeRole(actor.role) !== "super_admin") {
-      throw new OnboardingError(403, "forbidden", `Only a super admin can ${what}.`);
+  // Admins and managers are only created, changed, suspended, reset or signed
+  // out by a manager. The backend applies the same rule before it calls us;
+  // this is the second lock.
+  function requireManagerFor(actor, role, what) {
+    if (PRIVILEGED_ROLES.includes(normalizeRole(role)) && normalizeRole(actor.role) !== TOP_ROLE) {
+      throw new OnboardingError(403, "forbidden", `Only a manager can ${what}.`);
     }
   }
 
@@ -182,7 +182,7 @@ export async function createApp(baseConfig = loadConfig()) {
       id: user.id,
       email: user.email,
       name: user.name,
-      role: normalizeRole(user.role || "analyst"),
+      role: normalizeRole(user.role || DEFAULT_ROLE),
       banned: Boolean(user.banned),
       email_verified: Boolean(user.emailVerified),
       created_at: user.createdAt ? new Date(user.createdAt).toISOString() : null,
@@ -216,7 +216,7 @@ export async function createApp(baseConfig = loadConfig()) {
 
     if (path === "/internal/invites" && req.method === "POST") {
       const { user } = await requireAdminSession(headers);
-      requireSuperAdminFor(user, body.role, "invite an administrator");
+      requireManagerFor(user, body.role, "invite an admin or a manager");
       const invite = await onboarding.createInvite({ name: body.name, role: body.role, email: body.email || null, createdBy: user.email });
       // An invite that names an address is emailed to it when mail can be sent.
       let emailed = false;
@@ -299,7 +299,7 @@ export async function createApp(baseConfig = loadConfig()) {
 
       if (action === "sessions") {
         // Signed-in devices of one person. The token never leaves this service.
-        if (!own) requireSuperAdminFor(admin, target.role, "see an administrator's sessions");
+        if (!own) requireManagerFor(admin, target.role, "see an admin's or a manager's sessions");
         const now = Date.now();
         const sessions = (await authContext.internalAdapter.listSessions(target.id))
           .filter((s) => new Date(s.expiresAt).getTime() > now)
@@ -314,11 +314,11 @@ export async function createApp(baseConfig = loadConfig()) {
       }
 
       if (own) throw new OnboardingError(400, "self_change", "You can't change your own account here.");
-      requireSuperAdminFor(admin, target.role, "change an administrator's account");
+      requireManagerFor(admin, target.role, "change an admin's or a manager's account");
 
       if (action === "role") {
         if (!ROLES.includes(body.role)) throw new OnboardingError(422, "invalid_role", "Unknown role.");
-        requireSuperAdminFor(admin, body.role, "assign the admin and super admin roles");
+        requireManagerFor(admin, body.role, "assign the admin and manager roles");
         await auth.api.setRole({ headers, body: { userId: target.id, role: body.role } });
         await onboarding.record("user.role", { email: target.email, actor: admin.email, ip, details: { from: normalizeRole(target.role), role: body.role } });
         return json(res, 200, { ok: true });

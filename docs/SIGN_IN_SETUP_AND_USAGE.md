@@ -5,8 +5,8 @@ service in `auth-service/`. It follows the standard Better Auth flows and nothin
 
 | Method | What the person does | When it is available |
 |---|---|---|
-| **Email + password** | types their email and password | always |
-| **Email verification** | clicks the link emailed to a new address before the first sign-in | `EMAIL_VERIFICATION=true` (default when `BREVO_API_KEY` or `SMTP_*` is set) |
+| **Email + password** | types their email and password; no link is emailed | always |
+| **Email verification** | clicks the link emailed to a new address before the first sign-in | only when `EMAIL_VERIFICATION=true` is set (default: off) |
 | **Forgot password** | asks for a link by email, clicks it, chooses a new password | when mail can be sent |
 | **Google** (OAuth 2.0 / OpenID Connect) | "Continue with Google" | once `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` are set |
 | **Microsoft** | "Continue with Microsoft" | once `MICROSOFT_CLIENT_*` is set |
@@ -31,22 +31,22 @@ powershell -ExecutionPolicy Bypass -File start-fresh.ps1
   (`queryable_chatbot`) is not touched.
 * The first run creates `auth-service\.env` with new random secrets (`BETTER_AUTH_SECRET`,
   `AUTH_INTERNAL_SECRET`). Git ignores that file.
-* The first run also prints a **Super Admin invite link**. Open it, enter your email and choose a
+* The first run also prints a **Manager invite link** (Manager = full access). Open it, enter your email and choose a
   password (10+ characters).
 * With `SELF_SIGNUP=true`, anyone can open http://localhost:3000 and click **Create account**. They become
-  an Analyst with an empty workspace. Set `SELF_SIGNUP=false` for invite-only access.
+  a User with an empty workspace. Set `SELF_SIGNUP=false` for invite-only access.
 
-### The first Super Admin
+### The first Manager
 
-The first person to register is **not** made an administrator. A Super Admin is created only from the
-server shell:
+The first person to register is **not** made an administrator. A Manager (full access) is created only
+from the server shell:
 
 ```bash
 cd auth-service
 # a one-time invite link, bound to that address
 node --env-file=.env scripts/invite-admin.js --name "Your Name" --email you@company.com
 # or promote an account that already exists
-node --env-file=.env scripts/bootstrap-super-admin.js --email you@company.com
+node --env-file=.env scripts/bootstrap-manager.js --email you@company.com
 ```
 
 ### Where do emailed links go?
@@ -65,7 +65,6 @@ node --env-file=.env scripts/bootstrap-super-admin.js --email you@company.com
      ```
      BREVO_API_KEY=xkeysib-...
      MAIL_FROM=Intent Bot <the.verified.sender@gmail.com>
-     EMAIL_VERIFICATION=true
      ```
 
   5. Save (Render redeploys). The log shows `[email] sending through Brevo`.
@@ -124,7 +123,7 @@ they are enabled.
 | See roles and what each may do | Admin console → Roles |
 | Audit log and sign-in activity | Admin console → Audit log |
 
-Roles (Viewer, Analyst, Data Manager, Admin, Super Admin) are described in
+Roles (User, Admin, Manager) are described in
 `docs/USER_ROLES_AND_PERMISSIONS.md`.
 
 ## 4. Turn on Google sign-in (optional)

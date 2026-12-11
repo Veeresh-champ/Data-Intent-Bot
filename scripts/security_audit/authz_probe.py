@@ -64,7 +64,7 @@ def login(c, u, p):
 
 with TestClient(main.app) as admin_c, TestClient(main.app) as analyst_c, TestClient(main.app) as anon:
     authkit.create_user("audit_admin", "Adm1n-audit-pass", "Audit Admin", role="admin")
-    authkit.create_user("audit_analyst", "Analyst-audit-pass", "Audit Analyst", role="analyst")
+    authkit.create_user("audit_analyst", "Analyst-audit-pass", "Audit Analyst", role="user")
     login(admin_c, "audit_admin", "Adm1n-audit-pass")
     login(analyst_c, "audit_analyst", "Analyst-audit-pass")
 

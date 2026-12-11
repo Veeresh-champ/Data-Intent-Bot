@@ -8,11 +8,11 @@ refuse anyway).
 
 Roles, lowest to highest. Each role includes everything the one before it has:
 
-    viewer        reads: asks questions, opens dashboards and shared datasets
-    analyst       + uploads and edits their own datasets, exports, API keys, monitors
-    data_manager  + curates projects and shared datasets; reads the admin console
-    admin         + manages people (below admin), every dataset, integrations, system status
-    super_admin   + manages administrators, roles and per-person permission overrides
+    user     asks questions, opens dashboards; uploads, edits and exports their own data
+    admin    + runs the workspace: people (users only), projects, every dataset,
+               the admin console, integrations and system status
+    manager  + full control: manages admins and other managers, roles and
+               per-person permission overrides
 
 Role names are the ones stored by the Better Auth service (``auth-service/``),
 which is the source of truth for *who has which role*. This module is the
@@ -22,10 +22,10 @@ Adding a role later: add it to ``ROLE_RANK`` and ``_ROLE_GRANTS`` here and to
 ``ROLES`` / ``roles`` in ``auth-service/src`` (``tests/test_permissions.py``
 fails when the two lists differ).
 
-Per-person overrides: a super admin can grant or deny single permissions for
+Per-person overrides: a manager can grant or deny single permissions for
 one account (stored on the ``app_users`` record as ``perm_grants`` /
 ``perm_denies``). A deny always wins. Permissions in ``ROLE_ONLY`` can never be
-granted this way, so an override cannot be used to escalate to super admin.
+granted this way, so an override cannot be used to escalate to manager.
 """
 
 from fastapi import HTTPException, Request
@@ -74,9 +74,6 @@ CATALOGUE = {
     "monitors": {
         "manage": "Create, run and delete KPI monitors",
     },
-    "saved_questions": {
-        "manage": "Save and remove prompts in the prompt library",
-    },
     "feedback": {
         "create": "Rate answers",
         "read": "Read the workspace feedback summary",
@@ -98,7 +95,7 @@ CATALOGUE = {
     },
     "roles": {
         "read": "See the role and permission matrix",
-        "manage": "Assign the admin and super admin roles; change administrators",
+        "manage": "Assign the admin and manager roles; change admins and managers",
     },
     "permissions": {
         "manage": "Grant or deny single permissions for one person",
@@ -129,47 +126,39 @@ CATALOGUE = {
 
 ALL_PERMISSIONS = frozenset(f"{resource}:{action}" for resource, actions in CATALOGUE.items() for action in actions)
 
-ROLE_RANK = {"viewer": 10, "analyst": 20, "data_manager": 30, "admin": 40, "super_admin": 50}
+ROLE_RANK = {"user": 10, "admin": 20, "manager": 30}
 ROLES = tuple(sorted(ROLE_RANK, key=ROLE_RANK.get))
-DEFAULT_ROLE = "analyst"
-# Roles renamed by the five-role model. Stored values are migrated at start;
-# this keeps a not-yet-migrated record from losing access in the meantime.
-LEGACY_ROLES = {"manager": "data_manager"}
+DEFAULT_ROLE = "user"
+# Roles of the earlier five-role model. Stored values are migrated at start;
+# this keeps a not-yet-migrated record working in the meantime.
+LEGACY_ROLES = {"viewer": "user", "analyst": "user", "data_manager": "admin", "super_admin": "manager"}
 
 ROLE_LABELS = {
-    "viewer": "Viewer",
-    "analyst": "Analyst",
-    "data_manager": "Data Manager",
+    "user": "User",
     "admin": "Admin",
-    "super_admin": "Super Admin",
+    "manager": "Manager",
 }
 ROLE_DESCRIPTIONS = {
-    "viewer": "Read-only: asks questions and opens dashboards and shared datasets.",
-    "analyst": "Works with data: uploads their own data cards, exports, API keys and monitors.",
-    "data_manager": "Curates projects and shared datasets; reads the admin console.",
-    "admin": "Manages people below admin, every dataset, integrations and system status.",
-    "super_admin": "Everything, including administrators, roles and permission overrides.",
+    "user": "Asks questions and opens dashboards; uploads, edits and exports their own data.",
+    "admin": "Runs the workspace: people, projects, every dataset, the admin console and integrations.",
+    "manager": "Full access, including admins and managers, roles and permission overrides.",
 }
 
 # What each role adds on top of the role below it.
 _ROLE_GRANTS = {
-    "viewer": {
+    "user": {
         "chat:create",
         "conversations:create", "conversations:read", "conversations:update", "conversations:delete",
         "artifacts:read", "artifacts:update", "artifacts:delete",
         "datasets:read", "projects:read", "analytics:read", "feedback:create",
-    },
-    "analyst": {
         "datasets:create", "datasets:update", "datasets:delete", "datasets:share",
-        "exports:create", "api_keys:manage", "monitors:manage", "saved_questions:manage",
+        "exports:create", "api_keys:manage", "monitors:manage",
     },
-    "data_manager": {
+    "admin": {
         "datasets:curate",
         "projects:create", "projects:update", "projects:delete", "projects:manage",
         "users:read", "invitations:read", "roles:read", "feedback:read",
         "admin_analytics:read", "audit_logs:read",
-    },
-    "admin": {
         "datasets:manage",
         "users:create", "users:update", "users:suspend", "users:reset",
         "invitations:create", "invitations:delete", "sessions:manage",
@@ -177,7 +166,7 @@ _ROLE_GRANTS = {
         "integrations:read", "integrations:manage", "agents:read",
         "system:read", "usage:unlimited",
     },
-    "super_admin": {
+    "manager": {
         "roles:manage", "permissions:manage", "system:manage",
     },
 }
@@ -208,7 +197,7 @@ def normalize_role(role):
     """A known role name. Unknown or missing values get the least access, not the default."""
 
     role = LEGACY_ROLES.get(role, role)
-    return role if role in ROLE_RANK else "viewer"
+    return role if role in ROLE_RANK else "user"
 
 
 def rank(role):
@@ -330,9 +319,9 @@ def check_role_change(actor, target_role, new_role):
         raise HTTPException(status_code=400, detail={"code": "invalid_role", "message": "Unknown role."})
     check(actor, "users:update")
     if not can_administer(actor, target_role):
-        raise forbidden("Only a super admin can change an administrator's account.")
+        raise forbidden("Only a manager can change an admin's or a manager's account.")
     if new_role not in assignable_roles(actor):
-        raise forbidden("Only a super admin can assign the admin and super admin roles.")
+        raise forbidden("Only a manager can assign the admin and manager roles.")
 
 
 def matrix():

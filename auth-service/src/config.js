@@ -123,11 +123,11 @@ export function loadConfig() {
   const canSend = Boolean(config.brevo || config.smtp);
   config.emailLinks = canSend || process.env.NODE_ENV !== "production";
   // EMAIL_VERIFICATION=true: a password sign-in is refused until the person has
-  // clicked the link sent to their address. Default: on when SMTP is configured.
+  // clicked a link sent to their address. Default: off, so signing in is just
+  // email + password. Accounts come from invite links an admin hands out, and
+  // email is used for "forgot password" (and invitations) only.
   const verification = String(process.env.EMAIL_VERIFICATION ?? "").trim().toLowerCase();
-  config.emailVerification = verification
-    ? ["1", "true", "yes", "on"].includes(verification)
-    : canSend;
+  config.emailVerification = ["1", "true", "yes", "on"].includes(verification);
   // Set by the operator (true) or only implied by SMTP being configured (false).
   config.emailVerificationExplicit = Boolean(verification);
   if (config.emailVerification && !config.emailLinks) {
@@ -139,20 +139,22 @@ export function loadConfig() {
 // Lowest to highest. What a role may do in the application is decided by the
 // backend (backend/permissions.py); this service stores the role and enforces
 // who may assign it. Keep the names in step with ROLES there (a backend test checks).
-export const ROLES = ["viewer", "analyst", "data_manager", "admin", "super_admin"];
-export const DEFAULT_ROLE = "analyst";
-// Roles renamed by the five-role model; stored values are migrated at start.
-export const LEGACY_ROLES = { manager: "data_manager" };
+export const ROLES = ["user", "admin", "manager"];
+export const DEFAULT_ROLE = "user";
+// Roles of the earlier five-role model; stored values are migrated at start.
+export const LEGACY_ROLES = { viewer: "user", analyst: "user", data_manager: "admin", super_admin: "manager" };
 // May read the admin console (people, invites, sign-in activity).
-export const CONSOLE_ROLES = ["data_manager", "admin", "super_admin"];
+export const CONSOLE_ROLES = ["admin", "manager"];
 // May invite, change, suspend and reset accounts below admin.
-export const ADMIN_ROLES = ["admin", "super_admin"];
-// Administrators: only a super admin may create, change, suspend or reset them.
-export const PRIVILEGED_ROLES = ["admin", "super_admin"];
+export const ADMIN_ROLES = ["admin", "manager"];
+// Admins and managers: only a manager may create, change, suspend or reset them.
+export const PRIVILEGED_ROLES = ["admin", "manager"];
+// Full control, including other admins and managers.
+export const TOP_ROLE = "manager";
 
 export function normalizeRole(role) {
   const name = LEGACY_ROLES[role] ?? role;
-  return ROLES.includes(name) ? name : "viewer";
+  return ROLES.includes(name) ? name : "user";
 }
 export const COOKIE_PREFIX = "intentbot";
 export const MIN_PASSWORD = 10;

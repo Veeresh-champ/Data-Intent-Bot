@@ -19,7 +19,7 @@ import json
 import pytest
 
 from backend import (a2a, admin, analytics, data_catalog, explorer, insights, monitors, opportunities, profiling,
-                     saved_questions, schema_discovery)
+                     schema_discovery, suggestions)
 from backend.auth import users
 from tests.authkit import create_user, sessions
 from backend.db import business_collection_names, db, is_internal_collection
@@ -43,7 +43,7 @@ def login(client, who):
 
 @pytest.fixture()
 def people(app_client, user):
-    for who, role in ((OTHER, "analyst"), (MANAGER, "manager"), (BOSS, "admin")):
+    for who, role in ((OTHER, "user"), (MANAGER, "manager"), (BOSS, "admin")):
         users.delete_many({"username": who["username"]})
         create_user(who["username"], who["password"], who["username"], role=role)
     yield
@@ -69,9 +69,10 @@ def test_agent_map_is_admin_only_and_hides_private_uploads(app_client, user, peo
     assert app_client.get("/api/admin/agents").status_code == 403  # standard users: workspace only
     assert app_client.get("/api/admin/integrations").status_code == 403
 
-    login(app_client, MANAGER)  # managers read the Admin console only
-    assert app_client.get("/api/admin/agents").status_code == 403
-    assert app_client.get("/api/admin/integrations").status_code == 403
+    login(app_client, MANAGER)  # full access, yet private uploads stay private
+    body = app_client.get("/api/admin/agents")
+    assert body.status_code == 200
+    assert "secret_plan" not in {d["name"] for d in body.json()["data"]}
 
     login(app_client, BOSS)  # private means private: administrators included
     body = app_client.get("/api/admin/agents")
@@ -293,8 +294,8 @@ def test_secondary_reads_use_read_db_and_a_time_limit(monkeypatch, mongo):
     assert fake.calls[0][1]["max_time_ms"] == limit
 
     fake = _Recorder()
-    monkeypatch.setattr(saved_questions, "read_db", fake)
-    saved_questions.suggestions({"username": "tester", "role": "analyst"})
+    monkeypatch.setattr(suggestions, "read_db", fake)
+    suggestions.suggestions({"username": "tester", "role": "user"})
     assert fake.calls and all(kw.get("max_time_ms") == limit for _, kw in fake.calls)
 
 

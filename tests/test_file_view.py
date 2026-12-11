@@ -207,7 +207,7 @@ def test_shared_dataset_shows_readers_only_its_own_sheet(clients):
     body = view(clients["viewer"], "view_shared").json()
     assert [s["name"] for s in body["sheets"]] == ["Sales"] and body["can_download"] is False
     assert view(clients["viewer"], "view_shared", sheet="People").status_code == 404
-    # An analyst may download originals (exports:create), so sees the whole workbook.
+    # A user who may download originals (exports:create) sees the whole workbook.
     assert [s["name"] for s in view(clients["other"], "view_shared").json()["sheets"]] == ["Sales", "People"]
 
 

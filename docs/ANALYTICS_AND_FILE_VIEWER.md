@@ -6,13 +6,13 @@ Branch `feature/enterprise-rbac-upgrade`. Not deployed.
 
 | Before | Now | Why |
 |---|---|---|
-| Tools: Data explorer, Analytics lab, Insights studio, Automated insights, KPI monitors, Opportunities, Geo explorer | **Data**: My datasets / Data catalog, Data explorer. **Analytics**: Insights, Opportunities, Analytics lab | Seven tool entries become five, grouped by job |
+| Tools: Data explorer, Analytics lab, Insights studio, Automated insights, KPI monitors, Opportunities, Geo explorer | **Data**: My datasets / Data catalog, Data explorer. **Analytics**: Insights, Analytics lab | Seven tool entries become four, grouped by job |
 | Insights studio, Automated insights, KPI monitors, Geo explorer (four items) | **Insights** with tabs Overview, Automated insights, KPI monitors, Maps | Same "pick a dataset, see what it says" flow |
-| Opportunities | Kept as its own page under Analytics | Its own workflow: profile matching, funnel, accounts table, CSV export |
-| Prompt library (under My workspace) | Next to New chat and Search chats | It starts chats |
+| Opportunities page | Removed from the sidebar | Asking "what opportunities are in this data?" in chat still answers, with the evidence |
+| Prompt library | Removed completely (page, API and permission) | The chat's welcome screen still suggests questions built from each dataset's columns (`GET /api/suggestions`) |
 | My workspace section | Removed (its items moved to Data and Chat) | |
 
-Nothing was deleted: no API, collection, background job (KPI monitor checks) or permission changed. The old route keys `auto-insights`, `monitors` and `geo` still exist and open the matching Insights tab. Pages were never in the URL, so no bookmarks existed to break. The admin section is unchanged.
+Removed: the Prompt library (its `/api/saved-questions` API and the `saved_questions:manage` permission; old records stay in `app_saved_questions`, hidden from chat) and the Opportunities page. The opportunities engine itself stays: chat, dashboards, the analytics lab and the agent API use it. The old route keys `auto-insights`, `monitors` and `geo` still exist and open the matching Insights tab. Pages were never in the URL, so no bookmarks existed to break. The admin section is unchanged.
 
 Files: `components/app-sidebar.tsx`, `components/tools/insights-hub.tsx` (new), `components/cloud-chat.tsx`, `app/tools.css`.
 
@@ -101,7 +101,7 @@ The browser sends events to this site's own `/ingest/*` relay (`analytics-proxy.
 | `file_processing_started` / `_completed` / `_failed` | backend import job | `format`, `size_kb`, `rows`, `columns`, `sheets`, `missing_values`, `duplicate_rows`, `stage`, `error_code`, `http_status`, `duration_ms`, `attempt` |
 | `file_preview_opened` | file viewer, PDF/image preview | `format`, `sheets`, `rows`, `mode` |
 | `file_downloaded` | viewer download | `format`, `source` |
-| `page_opened` | every page change | `page` (data_catalog, insights, opportunities, ...), `tab` |
+| `page_opened` | every page change | `page` (data_catalog, insights, analytics_lab, ...), `tab` |
 
 `otp_*` events from the brief do not exist: the app has no one-time-code sign-in. The email-verification and password-reset events cover those flows.
 
