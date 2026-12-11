@@ -193,3 +193,4 @@
   .aib__summary span, .aib__takeaways li, .ai-stat.is-visible { animation: none !important; opacity: 1; }
   .ai-stat { opacity: 1; }
 }
+.qc-page-loading { display: grid; place-items: center; min-height: 40vh; color: var(--qc-ink-3); font-size: 14px; }
