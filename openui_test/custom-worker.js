@@ -111,7 +111,10 @@ async function apiProxy(request, env) {
   const url = new URL(request.url);
   if (!url.pathname.startsWith("/api/")) return null;
   const base = (String(env.BACKEND_URL ?? "").trim() || DEFAULT_BACKEND_URL).replace(/\/+$/, "");
-  const headers = new Headers(dropOwnOrigin(request).headers);
+  // Decide on the Origin without copying the request: a copy takes over the
+  // body stream, and the original could then no longer be sent (502 on writes).
+  const headers = new Headers(request.headers);
+  if (headers.get("origin") === url.origin) headers.delete("origin");
   headers.delete("host");
   headers.set("x-forwarded-host", url.host);
   headers.set("x-forwarded-proto", url.protocol.replace(":", ""));
@@ -125,7 +128,8 @@ async function apiProxy(request, env) {
       body: hasBody ? request.body : undefined,
       redirect: "manual",
     });
-  } catch {
+  } catch (error) {
+    console.log(`api proxy failed for ${url.pathname}: ${error}`);
     return Response.json(
       { detail: { code: "backend_unreachable", message: "The server is not reachable right now. Try again in a moment." } },
       { status: 502 },
