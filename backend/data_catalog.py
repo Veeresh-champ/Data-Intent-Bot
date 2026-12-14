@@ -169,6 +169,91 @@ def snake(text, fallback):
     return value[:64]
 
 
+# Import mapping (the upload's "patchbay"): file column -> field name, or "" to skip.
+FIELD_NAME = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
+MAX_MAPPED_COLUMNS = 500
+
+
+def parse_column_map(raw):
+    """Validate the upload's ``column_map`` form value: a JSON object
+    {detected column: target field name, or "" to leave the column out}."""
+
+    if raw in (None, "", {}):
+        return None
+    try:
+        mapping = json.loads(raw) if isinstance(raw, str) else raw
+    except ValueError:
+        raise _bad("bad_mapping", "The column mapping is not valid JSON.") from None
+    if not isinstance(mapping, dict) or len(mapping) > MAX_MAPPED_COLUMNS:
+        raise _bad("bad_mapping", "The column mapping must be an object of column -> field.")
+    clean = {}
+    for source, target in mapping.items():
+        if not isinstance(source, str) or not source or len(source) > 64:
+            raise _bad("bad_mapping", "Every mapped column needs its detected name.")
+        if target is None:
+            target = ""
+        if not isinstance(target, str):
+            raise _bad("bad_mapping", f"The field for '{source}' must be text.")
+        target = target.strip().lower()
+        if target and not FIELD_NAME.match(target):
+            raise _bad("bad_mapping", f"'{target}' is not a valid field name: use lowercase letters, digits "
+                                      "and _, starting with a letter (up to 64 characters).")
+        clean[source] = target
+    return clean or None
+
+
+def apply_column_map(parsed, mapping):
+    """Rename or leave out columns as the person mapped them.
+
+    Only the stored rows change: the uploaded file itself is kept unchanged
+    (data_pipeline.store_original), so the original values stay available.
+    A derived twin (e.g. revenue_num) follows its source column: it is left
+    out with it, unless it is mapped itself.
+    """
+
+    if not mapping:
+        return parsed
+    known = {column["name"] for column in parsed["columns"]}
+    unknown = sorted(set(mapping) - known)
+    if unknown:
+        raise _bad("bad_mapping", f"Unknown column in the mapping: {', '.join(unknown[:5])}.")
+    final = {}
+    for column in parsed["columns"]:
+        name = column["name"]
+        source = column.get("derived_from")
+        if name in mapping:
+            target = mapping[name]
+        elif source and mapping.get(source) == "":
+            target = ""
+        else:
+            target = name
+        if target:
+            final[name] = target
+    if not final:
+        raise _bad("bad_mapping", "The mapping leaves out every column. Keep at least one.")
+    targets = list(final.values())
+    duplicates = sorted({t for t in targets if targets.count(t) > 1})
+    if duplicates:
+        raise _bad("bad_mapping", f"Two columns are mapped to the same field: {', '.join(duplicates[:5])}.")
+
+    columns = []
+    for column in parsed["columns"]:
+        if column["name"] not in final:
+            continue
+        renamed = {**column, "name": final[column["name"]]}
+        if column.get("derived_from") in final:
+            renamed["derived_from"] = final[column["derived_from"]]
+        columns.append(renamed)
+    documents = []
+    for doc in parsed["documents"]:
+        mapped = {final[key]: value for key, value in doc.items() if key in final}
+        if mapped:
+            documents.append(mapped)
+    report = dict(parsed.get("report") or {})
+    report["column_map"] = {source: target or None for source, target in mapping.items()}
+    return {**parsed, "columns": columns, "documents": documents, "report": report}
+
+
 def dataset_name(filename):
     stem = re.sub(r"\.[^.]+$", "", filename or "")
     name = snake(stem, "dataset")
@@ -966,9 +1051,13 @@ async def upload(
     temporary: bool = Form(False),
     visibility: str | None = Form(None),
     allow_duplicate: bool = Form(False),
+    column_map: str | None = Form(None),
     admin=Depends(permissions.require("datasets:create", session_only=True)),
 ):
     """Import one file (or sheet) as a queryable collection, optionally into a project.
+
+    ``column_map`` (JSON, optional): {detected column: field name, or "" to
+    leave it out}, from the mapping step of the upload (see apply_column_map).
 
     ``temporary=true`` is "use without saving": the data can be queried right
     away and is deleted automatically after TEMPORARY_HOURS unless kept.
@@ -977,7 +1066,8 @@ async def upload(
     purge_expired()
     return import_file(file.filename, await _read(file), actor=admin, name=name, label=label,
                        description=description, sheet=sheet, mode=mode, project=project, tags=tags,
-                       temporary=temporary, visibility=visibility, allow_duplicate=allow_duplicate)
+                       temporary=temporary, visibility=visibility, allow_duplicate=allow_duplicate,
+                       column_map=parse_column_map(column_map))
 
 
 def content_hash(content, sheet=None):
@@ -1015,7 +1105,7 @@ def find_duplicate(content_sha256, name, mode, actor):
 
 def import_file(filename, content, actor, name=None, label=None, description="", sheet=None,
                 mode="create", project=None, tags="", temporary=False, visibility=None,
-                allow_duplicate=False, retry_of=None):
+                allow_duplicate=False, retry_of=None, column_map=None):
     """Parse, validate and store one sheet. Shared by the upload API, retries and scripts.
 
     Safe by construction: the target project and name are checked before
@@ -1050,7 +1140,7 @@ def import_file(filename, content, actor, name=None, label=None, description="",
 
     params = {"name": (name or "").strip().lower() or None, "label": label, "description": description,
               "sheet": sheet, "mode": mode, "project": project, "tags": tags, "temporary": bool(temporary),
-              "visibility": visibility}
+              "visibility": visibility, "column_map": column_map}
     file_id, raw_sha = data_pipeline.store_original(filename, content, actor["username"])
     job = data_pipeline.Job.start(owner=actor["username"], filename=filename, file_id=file_id, sha=raw_sha,
                                   size=len(content), params=params, retry_of=retry_of)
@@ -1062,7 +1152,7 @@ def import_file(filename, content, actor, name=None, label=None, description="",
         result = _run_import(job, filename, content, actor, name=name, label=label, description=description,
                              sheet=sheet, mode=mode, target_project=target_project, project=project, tags=tags,
                              temporary=temporary, visibility=visibility, allow_duplicate=allow_duplicate,
-                             file_id=file_id)
+                             file_id=file_id, column_map=column_map)
     except BaseException as error:  # noqa: BLE001 - recorded, then re-raised unchanged
         job.fail(error)
         failure = job.doc.get("error") or {}
@@ -1086,7 +1176,7 @@ def import_file(filename, content, actor, name=None, label=None, description="",
 
 
 def _run_import(job, filename, content, actor, *, name, label, description, sheet, mode, target_project,
-                project, tags, temporary, visibility, allow_duplicate, file_id):
+                project, tags, temporary, visibility, allow_duplicate, file_id, column_map=None):
     with job.stage("validating"):
         detected = data_pipeline.detect_format(filename, content)
         job.set(format=detected["format"])
@@ -1095,7 +1185,7 @@ def _run_import(job, filename, content, actor, *, name, label, description, shee
     with job.stage("extracting"):
         table = _extract_table(raw)
     with job.stage("standardizing"):
-        parsed = _standardize(table)
+        parsed = apply_column_map(_standardize(table), column_map)
     with job.stage("saving"):
         return _save_import(filename, content, actor, parsed, name=name, label=label, description=description,
                             mode=mode, target_project=target_project, project=project, tags=tags,
@@ -1270,7 +1360,8 @@ def retry_job(job_id: str, payload: RetryOptions | None = None,
                              sheet=params.get("sheet"), mode=params.get("mode") or "create",
                              project=params.get("project"), tags=params.get("tags") or "",
                              temporary=bool(params.get("temporary")), visibility=params.get("visibility"),
-                             allow_duplicate=bool(payload and payload.allow_duplicate), retry_of=job["_id"])
+                             allow_duplicate=bool(payload and payload.allow_duplicate), retry_of=job["_id"],
+                             column_map=params.get("column_map"))
     finally:
         newest = data_pipeline.import_jobs.find_one({"retry_of": job["_id"]}, {"_id": 1}, sort=[("created_at", -1)])
         if newest:

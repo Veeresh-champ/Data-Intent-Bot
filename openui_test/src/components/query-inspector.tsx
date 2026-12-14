@@ -1,9 +1,12 @@
 "use client";
 
+import { useState } from "react";
 import { defineArtifactRenderer, useNav } from "@openuidev/react-ui";
-import { BadgeCheck, Database, FileSpreadsheet, ShieldCheck, Table2, TriangleAlert, Wand2 } from "lucide-react";
+import { BadgeCheck, ChevronDown, Database, FileSpreadsheet, ShieldCheck, Table2, TriangleAlert, UserRoundSearch, Wand2 } from "lucide-react";
 
 import { TOOL_ROUTES } from "@/components/app-sidebar";
+import { PeopleSampleSheet } from "@/components/people-sample-sheet";
+import { downloadRowsCsv, FollowUpSuggestions, KpiStatCards, ResultsTable, type FollowUp, type KpiCard } from "@/components/query-results";
 import { describeQuery } from "@/lib/query-describe";
 import { mongoToExplorerFilters, queryFilter, useExplorerLink } from "@/lib/explorer-link";
 
@@ -32,6 +35,8 @@ type QueryResult = {
   error?: string;
   field_fixes?: Record<string, string>;
   provenance?: Provenance;
+  kpis?: KpiCard[];
+  follow_ups?: FollowUp[];
 };
 
 type ProvenanceDataset = {
@@ -159,6 +164,39 @@ function OpenInExplorer({ args }: { args: QueryArgs }) {
   );
 }
 
+/**
+ * The result workspace under the query chip: KPI cards, next-step
+ * suggestions, the results table (folded until opened) and the five-person
+ * people sample. Only shown for a successful query with rows.
+ */
+function ResultWorkspace({ args, result }: { args: QueryArgs; result: QueryResult }) {
+  const [tableOpen, setTableOpen] = useState(false);
+  const [sampleOpen, setSampleOpen] = useState(false);
+  const rows = result.preview ?? [];
+  const filename = `${args.collection ?? "results"}.csv`;
+  const source = result.provenance?.datasets?.[0]?.label ?? args.collection;
+  return (
+    <div className="qr-workspace">
+      <KpiStatCards cards={result.kpis ?? []} />
+      <FollowUpSuggestions items={result.follow_ups ?? []} onExport={rows.length ? () => downloadRowsCsv(rows, filename) : undefined} />
+      <div className="qr-workspace__actions">
+        <button type="button" className="qr-action" aria-expanded={tableOpen} onClick={() => setTableOpen((open) => !open)}>
+          <Table2 size={14} aria-hidden="true" />
+          {tableOpen ? "Hide results table" : `Results table (${rows.length.toLocaleString()} row${rows.length === 1 ? "" : "s"})`}
+          <ChevronDown size={14} aria-hidden="true" className="qr-action__chevron" data-open={tableOpen} />
+        </button>
+        <button type="button" className="qr-action" onClick={() => setSampleOpen(true)}>
+          <UserRoundSearch size={14} aria-hidden="true" /> Five-person sample
+        </button>
+      </div>
+      {tableOpen && (
+        <ResultsTable rows={rows} totalRows={result.rows_returned} truncated={result.truncated} filename={filename} />
+      )}
+      {sampleOpen && <PeopleSampleSheet query={args} source={source} onClose={() => setSampleOpen(false)} />}
+    </div>
+  );
+}
+
 export const queryInspectorRenderer = defineArtifactRenderer<QueryProps>({
   type: "qc_mongodb_query",
   toolName: "query_mongodb",
@@ -177,7 +215,7 @@ export const queryInspectorRenderer = defineArtifactRenderer<QueryProps>({
   },
   preview: ({ args, result, streaming }, controls) => {
     const failed = result && result.ok === false;
-    return (
+    const chip = (
       <button type="button" className={`qi-chip ${failed ? "qi-chip--error" : ""}`} onClick={controls.toggle}>
         {failed ? <TriangleAlert size={15} /> : <Database size={15} />}
         <span className="qi-chip__title">
@@ -197,6 +235,13 @@ export const queryInspectorRenderer = defineArtifactRenderer<QueryProps>({
           <ShieldCheck size={13} /> read-only
         </span>
       </button>
+    );
+    if (streaming || !result?.ok || !(result.preview?.length || result.kpis?.length)) return chip;
+    return (
+      <div className="qr-result">
+        {chip}
+        <ResultWorkspace args={args} result={result} />
+      </div>
     );
   },
   actual: ({ args, result }) => (

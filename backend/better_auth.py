@@ -168,6 +168,9 @@ def build_user(record, auth_kind, **extra):
     denies = permissions.clean_overrides(record.get("perm_denies"))
     return {
         "username": record["username"],
+        # Better Auth's user id: stable and not an email, so it can tag paid
+        # calls made for this person (custom-worker people sample, Treg).
+        "user_id": record.get("auth_id"),
         "email": record.get("email") or record["username"],
         "display_name": record.get("display_name") or record["username"],
         "role": role,

@@ -34,6 +34,9 @@ Answers come back as tables, charts and cards (rendered by **OpenUI**) for peopl
 - **Admin console:** for `admin` users, a sidebar **Admin console** with workspace KPIs and 14-day activity, user management (add users, change role/plan, disable, reset password, sign out), feedback review, an audit log of admin actions, and service health.
 - **Accounts:** login and sign-up, saved conversations, plans with daily limits, and personal API keys (`qc-...`).
 - **Feedback:** 👍 / 👎 on every answer, stored with the query and trace ID for debugging.
+- **Result workspace:** under each database answer: KPI cards and next-step suggestions computed from the verified result, and a sortable, searchable, paginated results table with CSV export.
+- **Five-person sample:** a side sheet that finds five matching people in an external directory (treg), called only from the Cloudflare Worker with the token as a secret, every call recorded for cost tracking. Off until set up: see [`docs/PEOPLE_SAMPLE.md`](docs/PEOPLE_SAMPLE.md).
+- **Import mapping:** a drag-and-drop upload with progress, then a column patchbay that maps the file's columns onto the dataset's fields (or leaves them out) before anything is stored.
 - **Production basics:** Docker Compose, health probes, request logs, GitHub Actions CI.
 
 - **Agent connections (A2U · MCP · A2A):** besides the chat (agent to user), other agents can use the data as MCP tools (`mcp_server/`) or talk to it as a peer over the A2A protocol (`/.well-known/agent-card.json`, `/a2a`). Every agent call is logged and shown in **Admin → Agent connections**. See [`docs/agent-connections.md`](docs/agent-connections.md).
@@ -189,7 +192,7 @@ The free Render service sleeps after ~15 minutes idle; the first request afterwa
 
 **Book a meeting (Zoom Scheduler):** set `NEXT_PUBLIC_ZOOM_SCHEDULER_URL` to your Zoom Scheduler booking link (for example `https://scheduler.zoom.us/your-name`) as a build variable, or in `openui_test/.env.production` for a deploy from your machine. The sidebar then shows **Book a meeting**, which opens the link in a new tab. It is read at build time and only `https://` zoom.us links are accepted; without it the button stays hidden.
 
-**"The AI service has run out of credits":** general questions use OpenRouter. When the account has no credits left, OpenRouter answers 402 and the chat says so; add credits at openrouter.ai/settings/credits. Data questions keep working.
+**"The AI service has run out of credits":** general questions use OpenRouter. When the account has no credits left, OpenRouter answers 402 and the chat says so; add credits at openrouter.ai/settings/credits. Data questions need the model too (it writes the query), so they pause as well.
 
 ---
 
@@ -276,6 +279,7 @@ curl http://127.0.0.1:8000/ask \
 python -m pytest                  # backend tests, need MongoDB running
 cd openui_test
 npm run typecheck && npm run lint # frontend
+npm run test:unit                 # Worker (people sample), criteria and mapping rules
 ```
 
 The tests use a separate `queryable_chatbot_test` database and mock every LLM call, so they need **no API key** and never touch your data. Tests marked `live` (real OpenRouter calls) are skipped by default; run them with `python -m pytest -m live`.

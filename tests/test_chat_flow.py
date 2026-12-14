@@ -342,3 +342,13 @@ def test_fast_mode_adds_openrouter_speed_options(monkeypatch):
     assert config.openrouter_speed_options() == {"reasoning": {"effort": config.settings.llm_reasoning_effort}}
     monkeypatch.setattr(config, "settings", replace(config.settings, llm_fast_mode=False))
     assert config.openrouter_speed_options() == {}
+
+
+def test_database_answer_carries_kpis_and_grounded_follow_ups(logged_in, mocks):
+    mocks.setattr(chat_service, "stream_openui", streaming(GOOD_UI))
+    _, _, tools, _ = ask(logged_in, "Average spend by deployment type?")
+    result = tools["query_mongodb"]
+    cards = {card["id"]: card for card in result["kpis"]}
+    assert cards["groups"]["value"] == 2
+    assert cards["top:avg"]["note"] == "for Hybrid"
+    assert result["follow_ups"][-1]["kind"] == "export"

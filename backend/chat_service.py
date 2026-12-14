@@ -18,7 +18,7 @@ import json
 import time
 import uuid
 
-from backend import account, artifacts, lane_planner, langchain_agent, opportunities, provenance, report_artifact, value_check, web_research
+from backend import account, artifacts, lane_planner, langchain_agent, opportunities, provenance, report_artifact, result_summary, value_check, web_research
 from backend.analytics import answer_analysis
 from backend.config import settings
 from backend.db import reset_scope, set_scope
@@ -155,6 +155,15 @@ def _contextual_question(question, history):
     return f"{question}\n\n(Earlier questions in this conversation, for context only: {context})"
 
 
+def _safe_summary(build, *args):
+    """KPI cards and follow-ups are reporting: a failure there never blocks an answer."""
+
+    try:
+        return build(*args)
+    except Exception:  # noqa: BLE001
+        logger.warning("result summary failed", exc_info=True)
+        return []
+
 
 def provider_problem(error: str) -> tuple[str, str]:
     """Title and explanation for a failed answer-generator call, by cause."""
@@ -163,26 +172,25 @@ def provider_problem(error: str) -> tuple[str, str]:
     if " 402" in text or "Insufficient credits" in text:
         return (
             "The AI service has run out of credits",
-            "General questions are paused until an administrator adds credits to the "
-            "OpenRouter account (openrouter.ai/settings/credits). Data questions still work.",
+            "Answers are paused until an administrator adds credits to the OpenRouter "
+            "account (openrouter.ai/settings/credits).",
         )
     if " 401" in text or " 403" in text:
         return (
             "The language model is unavailable",
             "The AI provider refused the API key. An administrator should check "
-            "OPENROUTER_API_KEY. Data questions still work.",
+            "OPENROUTER_API_KEY.",
         )
     if "not configured" in text or "No OpenUI generation provider" in text:
         return (
             "The language model is unavailable",
-            "No AI provider is configured. An administrator should set OPENROUTER_API_KEY. "
-            "Data questions still work.",
+            "No AI provider is configured. An administrator should set OPENROUTER_API_KEY.",
         )
     return (
         "The language model is unavailable",
-        "The AI service could not be reached. Please try again in a moment. "
-        "Data questions still work.",
+        "The AI service could not be reached. Please try again in a moment.",
     )
+
 
 class ChatRun:
     def __init__(self, user, thread_id, messages, model=None, project=None, scope=None):
@@ -578,13 +586,16 @@ class ChatRun:
                                           {"ok": False, "error": "The AI model could not be reached."}):
                 yield event
             yield self.text_start()
-            yield self.text(fallback_message_ui(
-                "The AI model is unavailable right now",
-                "Your data is fine, but the language model that writes the query did not respond "
-                "(it may be retired, rate-limited or out of credit). Try again, pick another model in the header, "
-                "or ask an administrator to check AGENT_MODEL and OPENROUTER_API_KEY.",
-                "warning",
-            ))
+            if " 402" in model_error or "Insufficient credits" in model_error:
+                title, detail = provider_problem(model_error)
+            else:
+                title, detail = (
+                    "The AI model is unavailable right now",
+                    "Your data is fine, but the language model that writes the query did not respond "
+                    "(it may be retired, rate-limited or out of credit). Try again, pick another model in the header, "
+                    "or ask an administrator to check AGENT_MODEL and OPENROUTER_API_KEY.",
+                )
+            yield self.text(fallback_message_ui(title, detail, "warning"))
             yield self.text_end()
             return
 
@@ -639,7 +650,9 @@ class ChatRun:
                 "rows_returned": len(result),
                 "truncated": truncated,
                 "latency_ms": round(latency * 1000),
-                "preview": result[:25],
+                "preview": result[:result_summary.TABLE_ROWS],
+                "kpis": _safe_summary(result_summary.kpis, query, result, truncated, source),
+                "follow_ups": _safe_summary(result_summary.follow_ups, query, result, truncated),
                 **({"field_fixes": field_fixes} if field_fixes else {}),
                 **({"value_fixes": value_fixes} if value_fixes else {}),
                 **({"provenance": source} if source else {}),
