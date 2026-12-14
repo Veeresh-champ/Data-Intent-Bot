@@ -35,6 +35,16 @@ export type SamplePerson = {
   linkedin_url: string | null;
 };
 
+/** GET /api/people-sample/status: is treg configured, and what the catalog lists for the endpoint. */
+type SampleStatus = {
+  configured: boolean;
+  message: string | null;
+  endpoint: { id: string; estimate_usd: number | null; price_note: string | null } | null;
+  max_cost_usd: number;
+  price_ok: boolean;
+  catalog_error: string | null;
+};
+
 type State =
   | { kind: "idle" }
   | { kind: "loading" }
@@ -128,6 +138,17 @@ export function PeopleSampleSheet({
   const titleId = useId();
   const criteria = useMemo(() => criteriaOf(chips), [chips]);
   const searchable = hasSearchableCriteria(criteria);
+  const [status, setStatus] = useState<SampleStatus | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetch("/api/people-sample/status", { credentials: "same-origin" })
+      .then((response) => (response.ok ? response.json() : null))
+      .then((body) => { if (!cancelled && body) setStatus(body as SampleStatus); })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, []);
+  const notConfigured = status !== null && !status.configured;
 
   useEffect(() => {
     const previous = document.activeElement as HTMLElement | null;
@@ -200,9 +221,17 @@ export function PeopleSampleSheet({
             )}
           </section>
 
-          {state.kind === "idle" && searchable && (
+          {notConfigured && (
+            <p className="qs-error" role="status" data-kind="setup">
+              <Info size={15} aria-hidden="true" /> {status?.message}
+            </p>
+          )}
+
+          {state.kind === "idle" && searchable && !notConfigured && (
             <p className="qs-cost">
-              Runs one paid search for exactly five people with the criteria above. Results come from the provider as they are; nothing is filled in.
+              Runs one paid search for exactly five people with the criteria above
+              {status?.endpoint?.estimate_usd != null ? ` (listed at about $${status.endpoint.estimate_usd.toFixed(3)} in the treg catalog)` : ""}.
+              Results come from the provider as they are; nothing is filled in.
             </p>
           )}
 
@@ -232,7 +261,7 @@ export function PeopleSampleSheet({
 
         <footer className="qs-sheet__foot">
           <button type="button" className="qs-secondary" onClick={onClose}>Close</button>
-          <button type="button" className="qs-primary" onClick={() => void run()} disabled={!searchable || loading || (state.kind === "error" && !state.retryable)}>
+          <button type="button" className="qs-primary" onClick={() => void run()} disabled={!searchable || loading || notConfigured || (state.kind === "error" && !state.retryable)}>
             {loading ? <Loader2 size={15} className="qs-spin" aria-hidden="true" /> : state.kind === "idle" ? <UserRoundSearch size={15} aria-hidden="true" /> : <RotateCcw size={15} aria-hidden="true" />}
             {loading ? "Searching…" : state.kind === "idle" ? "Find 5 people" : state.kind === "error" ? "Try again" : "Search again"}
           </button>

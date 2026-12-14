@@ -6,7 +6,10 @@ import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, it } from "node:test";
 
-import { ENDPOINT_ID, PAGE_SIZE, buildSearch, normalizePeople, peopleSample } from "../people-sample.mjs";
+import {
+  ENDPOINT_ID, NOT_CONFIGURED_MESSAGE, PAGE_SIZE, buildSearch, discoverEndpoint, estimateCost, normalizePeople, peopleSample,
+  resetCatalogCache,
+} from "../people-sample.mjs";
 
 const SITE = "https://site.example";
 const TOKEN = "treg_secret_token_value_123"; // gitleaks:allow (fake token for tests)
@@ -63,8 +66,19 @@ function tregResponse({ status = 200, body = { items: [1, 2, 3, 4, 5].map(person
   });
 }
 
-/** fetch mock: the session lookup, then the queued treg answers. */
-function mockFetch({ session = { user: { user_id: "64a1b2c3d4e5f60718293a4b" } }, sessionStatus = 200, treg = [] } = {}) {
+// Shape of the public catalog's answer (GET https://treg.to/catalog/search), trimmed
+// from a real response; the cost block is the one listed for this endpoint.
+const CATALOG_ENTRY = {
+  id: "companyenrich.people.search", provider: "companyenrich", method: "POST", path: "/v2/people/search",
+  cost: { type: "per_result", currency: "credit", unit: "record", note: "2 credits per person returned; an empty page costs 2.",
+    usd: 0.0784, usd_min: 0.0196, usd_default: 0.0196 },
+  status: null, superseded_by: null, platform_eligible: true, verified: "2026-12-03",
+};
+const catalogResponse = (results = [CATALOG_ENTRY]) =>
+  new Response(JSON.stringify({ query: "people", count: results.length, total: results.length, results, hints: [] }), { status: 200 });
+
+/** fetch mock: the session lookup, the catalog search, then the queued treg answers. */
+function mockFetch({ session = { user: { user_id: "64a1b2c3d4e5f60718293a4b" } }, sessionStatus = 200, treg = [], catalog } = {}) {
   const calls = [];
   const queue = [...treg];
   const impl = async (url, init = {}) => {
@@ -72,12 +86,17 @@ function mockFetch({ session = { user: { user_id: "64a1b2c3d4e5f60718293a4b" } }
     if (String(url).endsWith("/api/session")) {
       return new Response(JSON.stringify(session), { status: sessionStatus });
     }
+    if (String(url).startsWith("https://treg.to/catalog/search")) {
+      if (catalog instanceof Error) throw catalog;
+      return catalog ?? catalogResponse();
+    }
     const next = queue.shift();
     if (next instanceof Error) throw next;
     return next ?? tregResponse();
   };
   impl.calls = calls;
-  impl.tregCalls = () => calls.filter((c) => c.url.startsWith("https://treg.to/"));
+  impl.tregCalls = () => calls.filter((c) => c.url.startsWith("https://treg.to/call/"));
+  impl.catalogCalls = () => calls.filter((c) => c.url.startsWith("https://treg.to/catalog/"));
   return impl;
 }
 
@@ -102,7 +121,8 @@ const originalLog = console.log;
 
 beforeEach(() => {
   db = fakeD1();
-  env = { TREG_TOKEN: TOKEN, PEOPLE_USAGE_DB: db, BACKEND_URL: "https://api.example" };
+  env = { TREG_API_TOKEN: TOKEN, PEOPLE_USAGE_DB: db, BACKEND_URL: "https://api.example" };
+  resetCatalogCache();
   logs = [];
   console.log = (...args) => logs.push(args.join(" "));
 });
@@ -232,10 +252,12 @@ describe("POST /api/people-sample", () => {
 
   it("does not call treg without a token or a usage database", async () => {
     const fetchImpl = mockFetch();
-    delete env.TREG_TOKEN;
-    assert.equal((await run({ criteria: CRITERIA, idempotency_key: KEY }, fetchImpl)).status, 503);
+    delete env.TREG_API_TOKEN;
+    const refused = await run({ criteria: CRITERIA, idempotency_key: KEY }, fetchImpl);
+    assert.equal(refused.status, 503);
+    assert.equal((await refused.json()).error.message, NOT_CONFIGURED_MESSAGE);
     assert.equal(rows()[0].status, "not_configured");
-    env.TREG_TOKEN = TOKEN;
+    env.TREG_API_TOKEN = TOKEN;
     delete env.PEOPLE_USAGE_DB;
     assert.equal((await run({ criteria: CRITERIA, idempotency_key: KEY }, fetchImpl)).status, 503);
     assert.equal(fetchImpl.tregCalls().length, 0);
@@ -354,6 +376,82 @@ describe("GET /api/people-sample/usage", () => {
   it("needs a session", async () => {
     const response = await peopleSample(request(null, { path: "/api/people-sample/usage", method: "GET" }), env,
       { fetch: mockFetch({ sessionStatus: 401 }) });
+    assert.equal(response.status, 401);
+  });
+});
+
+describe("treg catalog", () => {
+  it("prices a five-person page from the catalog cost block", () => {
+    assert.equal(estimateCost(CATALOG_ENTRY.cost), 0.098);
+    assert.equal(estimateCost({ type: "free" }), 0);
+    assert.equal(estimateCost({ type: "per_call", usd: 0.01 }), 0.01);
+    assert.equal(estimateCost({ type: "per_result" }), null);
+  });
+
+  it("uses the id the catalog returns, searched without the token", async () => {
+    const fetchImpl = mockFetch();
+    const found = await discoverEndpoint(fetchImpl);
+    assert.equal(found.id, ENDPOINT_ID);
+    assert.equal(found.estimate_usd, 0.098);
+    const [call] = fetchImpl.catalogCalls();
+    assert.match(call.url, /^https:\/\/treg\.to\/catalog\/search\?q=/);
+    assert.ok(!JSON.stringify(call.init).includes(TOKEN));
+  });
+
+  it("falls back to the plain 'people' search, and refuses a missing or superseded endpoint", async () => {
+    let n = 0;
+    const twoStep = async (url) => {
+      n += 1;
+      return n === 1 ? catalogResponse([]) : catalogResponse();
+    };
+    assert.equal((await discoverEndpoint(twoStep)).id, ENDPOINT_ID);
+    resetCatalogCache();
+    await assert.rejects(discoverEndpoint(async () => catalogResponse([])));
+    resetCatalogCache();
+    await assert.rejects(discoverEndpoint(async () => catalogResponse([{ ...CATALOG_ENTRY, superseded_by: "x.y" }])));
+  });
+
+  it("makes no paid call when the catalog cannot be read", async () => {
+    const fetchImpl = mockFetch({ catalog: new Error("offline") });
+    const response = await run({ criteria: CRITERIA, idempotency_key: KEY }, fetchImpl);
+    assert.equal(response.status, 503);
+    assert.equal(fetchImpl.tregCalls().length, 0);
+    assert.equal(rows()[0].status, "catalog_unavailable");
+  });
+
+  it("makes no paid call when the listed price is over the limit", async () => {
+    env.TREG_MAX_COST_USD = "0.05";
+    const fetchImpl = mockFetch();
+    const response = await run({ criteria: CRITERIA, idempotency_key: KEY }, fetchImpl);
+    assert.equal(response.status, 422);
+    assert.equal((await response.json()).error.code, "price_over_limit");
+    assert.equal(fetchImpl.tregCalls().length, 0);
+    assert.equal(rows()[0].status, "price_over_limit");
+  });
+
+  it("still reads the older TREG_TOKEN secret", async () => {
+    delete env.TREG_API_TOKEN;
+    env.TREG_TOKEN = TOKEN;
+    const fetchImpl = mockFetch();
+    assert.equal((await run({ criteria: CRITERIA, idempotency_key: KEY }, fetchImpl)).status, 200);
+    assert.equal(fetchImpl.tregCalls()[0].init.headers["x-treg-token"], TOKEN);
+  });
+});
+
+describe("GET /api/people-sample/status", () => {
+  it("reports not configured with the exact message, and the catalog price", async () => {
+    delete env.TREG_API_TOKEN;
+    const response = await run(undefined, mockFetch(), { path: "/api/people-sample/status", method: "GET" });
+    const body = await response.json();
+    assert.equal(body.configured, false);
+    assert.equal(body.live, "not_configured");
+    assert.equal(body.message, NOT_CONFIGURED_MESSAGE);
+    assert.equal(body.endpoint.id, ENDPOINT_ID);
+    assert.equal(body.price_ok, true);
+  });
+
+  it("needs a session", async () => {
+    const response = await run(undefined, mockFetch(), { path: "/api/people-sample/status", method: "GET", cookie: "" });
     assert.equal(response.status, 401);
   });
 });

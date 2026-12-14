@@ -43,7 +43,7 @@
   // Off until the owner creates the usage database and pastes its id here:
   //   npx wrangler d1 create people-sample-usage
   // The Worker refuses the feature (503) while this binding is missing.
-  // TREG_TOKEN is a secret: `npx wrangler secret put TREG_TOKEN`, never a var.
+  // TREG_API_TOKEN is a secret: `npx wrangler secret put TREG_API_TOKEN`, never a var (TREG_TOKEN is still read).
   // "d1_databases": [
   //   {
   //     "binding": "PEOPLE_USAGE_DB",

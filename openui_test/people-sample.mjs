@@ -4,6 +4,7 @@
 //
 //   POST /api/people-sample        {criteria, idempotency_key}  -> up to 5 people
 //   GET  /api/people-sample/usage  the signed-in person's own sample requests
+//   GET  /api/people-sample/status configured? endpoint found in the catalog, and its price
 //
 // Flow for a sample: who is asking (the FastAPI session, server side) ->
 // validate the criteria against the verified CompanyEnrich schema -> per-user
@@ -11,11 +12,14 @@
 // pageSize 5 -> settle the usage row (call id, cost in micro-USD, rows, status)
 // -> return the people. A paid call is never made without its usage row.
 //
-// Endpoint: companyenrich.people.search (POST /v2/people/search, verified in the
-// treg catalog: GET https://treg.to/catalog/endpoints/companyenrich.people.search).
+// Endpoint: companyenrich.people.search (POST /v2/people/search). Before a call
+// the id is looked up in the public treg catalog (GET /catalog/search, no token
+// needed) and only the id the catalog returns is called; the catalog's price
+// for five people must fit under TREG_MAX_COST_USD, or nothing is called.
 //
 // Configuration (wrangler.jsonc / Worker secrets, see docs/PEOPLE_SAMPLE.md):
-//   TREG_TOKEN                secret, org-scoped treg token (never in git or logs)
+//   TREG_API_TOKEN            secret, org-scoped treg token (never in git or logs);
+//                             TREG_TOKEN is still read for older deployments
 //   PEOPLE_USAGE_DB           D1 binding with migrations/0001_people_sample_usage.sql
 //   TREG_MAX_COST_USD         optional ceiling per call (X-Treg-Route-Max-Cost), default 0.25
 //   PEOPLE_SAMPLE_PER_10_MIN  optional, default 5
@@ -23,9 +27,16 @@
 
 export const SAMPLE_PATH = "/api/people-sample";
 export const USAGE_PATH = "/api/people-sample/usage";
+export const STATUS_PATH = "/api/people-sample/status";
+/** The catalog entry to use; the id actually called is the one the catalog returns. */
 export const ENDPOINT_ID = "companyenrich.people.search";
 export const PAGE_SIZE = 5;
-const TREG_CALL_URL = `https://treg.to/call/${ENDPOINT_ID}`;
+const TREG_BASE = "https://treg.to";
+const CATALOG_QUERIES = ["companyenrich people search", "people"];
+const CATALOG_TTL_MS = 60 * 60 * 1000;
+const CATALOG_TIMEOUT_MS = 10_000;
+export const NOT_CONFIGURED_MESSAGE =
+  "Treg integration is not configured yet. Please configure the API credentials to retrieve the sample.";
 const DEFAULT_BACKEND_URL = "https://intentbot-api.onrender.com";
 const DEFAULT_MAX_COST_USD = "0.25";
 const TREG_TIMEOUT_MS = 25_000;
@@ -42,7 +53,67 @@ const UNSUPPORTED = ["industry"];
 const CRITERIA = ["job_title", "seniority", "department", "country", "company_size", "company_domain", ...UNSUPPORTED];
 
 // Statuses that did not reach treg do not count against the rate limit.
-const NOT_CALLED = ["invalid_criteria", "rate_limited", "not_configured"];
+const NOT_CALLED = ["invalid_criteria", "rate_limited", "not_configured", "catalog_unavailable", "price_over_limit"];
+
+/** The treg token (Worker secret TREG_API_TOKEN, or the older name TREG_TOKEN). */
+export function tregToken(env) {
+  return String(env.TREG_API_TOKEN ?? env.TREG_TOKEN ?? "").trim();
+}
+
+// ------------------------------------------------------------ catalog
+
+let catalogCache = null;
+
+/** Tests only: forget the cached catalog lookup. */
+export function resetCatalogCache() {
+  catalogCache = null;
+}
+
+/**
+ * Price of one five-person page from a catalog cost block, in USD, or null
+ * when the catalog gives no usable price (then nothing is called).
+ */
+export function estimateCost(cost) {
+  if (!cost || typeof cost !== "object") return null;
+  if (cost.type === "free") return 0;
+  const each = [cost.usd_default, cost.usd_min, cost.usd].find((v) => typeof v === "number" && Number.isFinite(v) && v >= 0);
+  if (each === undefined) return null;
+  return cost.type === "per_result" ? Math.round(each * PAGE_SIZE * 1e6) / 1e6 : each;
+}
+
+/**
+ * Finds the endpoint in treg's public catalog (GET /catalog/search). Returns
+ * {id, method, path, estimate_usd, price_note, verified} or throws. Cached for an hour.
+ */
+export async function discoverEndpoint(fetchImpl, now = Date.now()) {
+  if (catalogCache && now - catalogCache.at < CATALOG_TTL_MS) return catalogCache.value;
+  let found = null;
+  for (const query of CATALOG_QUERIES) {
+    const response = await fetchImpl(`${TREG_BASE}/catalog/search?q=${encodeURIComponent(query)}`, {
+      headers: { accept: "application/json" },
+      signal: AbortSignal.timeout(CATALOG_TIMEOUT_MS),
+    });
+    if (!response.ok) throw new Error(`catalog search answered ${response.status}`);
+    const body = await response.json();
+    found = (Array.isArray(body?.results) ? body.results : []).find((entry) => entry?.id === ENDPOINT_ID);
+    if (found) break;
+  }
+  if (!found) throw new Error("endpoint not in the catalog");
+  if (found.superseded_by || found.platform_eligible === false || (found.status && found.status !== "ok")) {
+    throw new Error("endpoint is not available");
+  }
+  if (String(found.method ?? "POST").toUpperCase() !== "POST") throw new Error("unexpected method");
+  const value = {
+    id: found.id,
+    method: "POST",
+    path: found.path ?? null,
+    estimate_usd: estimateCost(found.cost),
+    price_note: typeof found.cost?.note === "string" ? found.cost.note.slice(0, 300) : null,
+    verified: found.verified ?? null,
+  };
+  catalogCache = { at: now, value };
+  return value;
+}
 
 const json = (body, status = 200) =>
   new Response(JSON.stringify(body), {
@@ -221,10 +292,10 @@ async function sha256Hex(value) {
  * (X-Treg-Meta: customer=<id>), caps its price, and retries only with the
  * same Idempotency-Key, so a retry is replayed instead of charged again.
  */
-export async function callTreg({ body, customer, idempotencyKey, env, fetchImpl, sleep }) {
+export async function callTreg({ body, customer, idempotencyKey, env, fetchImpl, sleep, endpointId = ENDPOINT_ID }) {
   const headers = {
     "content-type": "application/json",
-    "x-treg-token": env.TREG_TOKEN,
+    "x-treg-token": tregToken(env),
     "x-treg-meta": `customer=${customer}`,
     "x-treg-route-max-cost": maxCost(env.TREG_MAX_COST_USD),
     "idempotency-key": idempotencyKey,
@@ -232,7 +303,7 @@ export async function callTreg({ body, customer, idempotencyKey, env, fetchImpl,
   let lastError = null;
   for (let attempt = 0; attempt < 2; attempt += 1) {
     try {
-      const response = await fetchImpl(TREG_CALL_URL, {
+      const response = await fetchImpl(`${TREG_BASE}/call/${encodeURIComponent(endpointId)}`, {
         method: "POST",
         headers,
         body: JSON.stringify(body),
@@ -276,7 +347,7 @@ async function insertUsage(db, row) {
     .prepare(`INSERT INTO people_sample_usage (id, timestamp, user_id, search_criteria, endpoint_id, rows_returned,
               treg_call_id, cost_micro, original_cost_micro, cost_state, status, error_code, idempotency_key)
               VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)`)
-    .bind(row.id, row.timestamp, row.user_id, row.search_criteria, ENDPOINT_ID, row.rows_returned ?? 0,
+    .bind(row.id, row.timestamp, row.user_id, row.search_criteria, row.endpoint_id ?? ENDPOINT_ID, row.rows_returned ?? 0,
       row.treg_call_id ?? null, row.cost_micro ?? null, row.original_cost_micro ?? null, row.cost_state ?? "none",
       row.status, row.error_code ?? null, row.idempotency_key ?? null)
     .run();
@@ -329,12 +400,13 @@ async function identify(request, env, fetchImpl) {
  */
 export async function peopleSample(request, env, deps = {}) {
   const url = new URL(request.url);
-  if (url.pathname !== SAMPLE_PATH && url.pathname !== USAGE_PATH) return null;
+  if (url.pathname !== SAMPLE_PATH && url.pathname !== USAGE_PATH && url.pathname !== STATUS_PATH) return null;
   const fetchImpl = deps.fetch ?? fetch;
   const sleep = deps.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
   const newId = deps.newId ?? (() => crypto.randomUUID());
 
   const isSample = url.pathname === SAMPLE_PATH;
+  const isStatus = url.pathname === STATUS_PATH;
   if ((isSample && request.method !== "POST") || (!isSample && request.method !== "GET")) {
     return failure(405, "method_not_allowed", "Method not allowed.");
   }
@@ -352,8 +424,31 @@ export async function peopleSample(request, env, deps = {}) {
   }
   if (!user) return failure(401, "unauthenticated", "Sign in to use people samples.");
 
+  if (isStatus) {
+    const configured = Boolean(tregToken(env)) && Boolean(env.PEOPLE_USAGE_DB);
+    let endpoint = null;
+    let catalogError = null;
+    try {
+      endpoint = await discoverEndpoint(fetchImpl);
+    } catch (error) {
+      catalogError = "The treg catalog could not be read, so the endpoint and its price are not verified.";
+      console.log(`people sample: catalog lookup failed: ${error?.message ?? "error"}`);
+    }
+    const limit = Number(maxCost(env.TREG_MAX_COST_USD));
+    return json({
+      ok: true,
+      configured,
+      live: configured ? "configured" : "not_configured",
+      message: configured ? null : NOT_CONFIGURED_MESSAGE,
+      endpoint,
+      max_cost_usd: limit,
+      price_ok: endpoint?.estimate_usd != null ? endpoint.estimate_usd <= limit : false,
+      catalog_error: catalogError,
+    });
+  }
+
   const db = env.PEOPLE_USAGE_DB;
-  if (!db) return failure(503, "not_configured", "People samples are not set up on this site yet.");
+  if (!db) return failure(503, "not_configured", NOT_CONFIGURED_MESSAGE);
 
   if (!isSample) {
     const rows = await db
@@ -398,10 +493,10 @@ export async function peopleSample(request, env, deps = {}) {
   }
   const criteriaJson = JSON.stringify({ applied: search.applied, not_applied: search.notApplied });
 
-  if (!String(env.TREG_TOKEN ?? "").trim()) {
+  if (!tregToken(env)) {
     await insertUsage(db, { id: rowId, timestamp: nowIso(), user_id: user.id, search_criteria: criteriaJson,
       status: "not_configured", error_code: "not_configured" }).catch(() => {});
-    return failure(503, "not_configured", "People samples are not set up on this site yet.");
+    return failure(503, "not_configured", NOT_CONFIGURED_MESSAGE);
   }
 
   const perTen = positiveInt(env.PEOPLE_SAMPLE_PER_10_MIN, 5);
@@ -423,11 +518,30 @@ export async function peopleSample(request, env, deps = {}) {
       : "You have reached today's sample limit. Try again tomorrow.");
   }
 
+  // The endpoint id and price come from the treg catalog, never from a guess.
+  let endpoint;
+  try {
+    endpoint = await discoverEndpoint(fetchImpl);
+  } catch (error) {
+    console.log(`people sample: catalog lookup failed: ${error?.message ?? "error"}`);
+    await insertUsage(db, { id: rowId, timestamp: nowIso(), user_id: user.id, search_criteria: criteriaJson,
+      status: "catalog_unavailable", error_code: "catalog_unavailable" }).catch(() => {});
+    return failure(503, "catalog_unavailable", "The people search could not be verified in the treg catalog. Try again later.");
+  }
+  const limit = Number(maxCost(env.TREG_MAX_COST_USD));
+  if (endpoint.estimate_usd == null || endpoint.estimate_usd > limit) {
+    await insertUsage(db, { id: rowId, timestamp: nowIso(), user_id: user.id, search_criteria: criteriaJson,
+      endpoint_id: endpoint.id, status: "price_over_limit", error_code: "price_over_limit" }).catch(() => {});
+    return failure(422, "price_over_limit", endpoint.estimate_usd == null
+      ? "The catalog gives no price for this search, so it was not run."
+      : `This search is listed at about $${endpoint.estimate_usd.toFixed(4)}, above the $${limit} limit, so it was not run.`);
+  }
+
   // Same person + same click + same search -> same treg key: a retry is replayed, not charged again.
   const idempotencyKey = await sha256Hex(`${user.id}|${clientKey}|${JSON.stringify(search.body)}`);
   try {
     await insertUsage(db, { id: rowId, timestamp: nowIso(), user_id: user.id, search_criteria: criteriaJson,
-      status: "pending", idempotency_key: idempotencyKey });
+      endpoint_id: endpoint.id, status: "pending", idempotency_key: idempotencyKey });
   } catch (error) {
     // No usage row, no paid call.
     console.log(`people sample: usage row could not be written: ${error?.name ?? "error"}`);
@@ -436,7 +550,7 @@ export async function peopleSample(request, env, deps = {}) {
 
   const started = Date.now();
   const { response, error } = await callTreg({
-    body: search.body, customer: user.id, idempotencyKey, env, fetchImpl, sleep,
+    body: search.body, customer: user.id, idempotencyKey, env, fetchImpl, sleep, endpointId: endpoint.id,
   });
   const duration = Date.now() - started;
 

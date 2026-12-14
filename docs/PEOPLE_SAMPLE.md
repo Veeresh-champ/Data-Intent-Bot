@@ -18,9 +18,14 @@ Cloudflare Worker (openui_test/people-sample.mjs)
    1. same-origin check, then the signed-in user from GET /api/session (backend)
    2. criteria checked and turned into a treg request (pageSize is always 5)
    3. per-user rate limit (PEOPLE_SAMPLE_PER_10_MIN, PEOPLE_SAMPLE_PER_DAY)
+   3b. catalog check: GET https://treg.to/catalog/search?q=companyenrich people search
+       (then q=people), no token. The entry with id companyenrich.people.search must
+       be listed, not superseded, and its price for 5 people (cost.usd_default x 5,
+       about $0.098) must be at or under TREG_MAX_COST_USD. Otherwise no call
+       (status catalog_unavailable or price_over_limit). Cached for an hour.
    4. a "pending" row in D1 (PEOPLE_USAGE_DB); no row, no call
-   5. POST https://treg.to/call/companyenrich.people.search
-        X-Treg-Token: <TREG_TOKEN secret>
+   5. POST https://treg.to/call/<id returned by the catalog>
+        X-Treg-Token: <TREG_API_TOKEN secret>
         X-Treg-Meta: customer=<user id>
         X-Treg-Route-Max-Cost: <TREG_MAX_COST_USD>
         Idempotency-Key: sha256(user | browser key | criteria)
@@ -79,8 +84,12 @@ Those rows have `cost_state = replay`, with the first charge in
    personal one. It is stored as a Worker secret, never in a file or a var:
 
    ```sh
-   npx wrangler secret put TREG_TOKEN
+   npx wrangler secret put TREG_API_TOKEN
    ```
+
+   (Deployments made before this change used the name `TREG_TOKEN`; it is still read.)
+   `GET /api/people-sample/status` (signed in) shows whether the token and database are
+   configured, the endpoint found in the catalog and its listed price.
 
 3. **Ceilings** (optional `vars` in `wrangler.jsonc`; defaults shown):
    `TREG_MAX_COST_USD` "0.25" for each call, `PEOPLE_SAMPLE_PER_10_MIN` "5" and
