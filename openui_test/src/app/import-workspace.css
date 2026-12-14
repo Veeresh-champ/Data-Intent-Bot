@@ -234,3 +234,7 @@
 .zm__list a { color: var(--qc-accent); }
 .zm-spin { animation: zm-spin 1s linear infinite; }
 @keyframes zm-spin { to { transform: rotate(360deg); } }
+
+/* Datacard: semantic mapping state (catalog-page.tsx) */
+.qc-mapping-state[data-state="confirmed"] { color: var(--qc-success); border-color: color-mix(in srgb, var(--qc-success) 50%, transparent); }
+.qc-mapping-state[data-state="review"] { color: var(--qc-warning, #b7791f); border-color: color-mix(in srgb, var(--qc-warning, #b7791f) 50%, transparent); }

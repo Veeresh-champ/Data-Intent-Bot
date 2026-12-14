@@ -542,6 +542,60 @@ def confirmed(name):
         return None
 
 
+def summary(name):
+    """Mapping state for a datacard: {version, status, needs_review, columns} or None."""
+
+    try:
+        doc = mappings.find_one({"name": name}, {"mapping_version": 1, "status": 1, "columns.status": 1},
+                                sort=[("mapping_version", -1)])
+    except Exception:  # noqa: BLE001
+        return None
+    if not doc:
+        return None
+    columns = doc.get("columns") or []
+    return {"version": doc.get("mapping_version"), "status": doc.get("status"),
+            "needs_review": sum(1 for c in columns if c.get("status") == "needs_review"),
+            "columns": len(columns)}
+
+
+PLANNER_SKIP = {"dimension", "text", "unknown", "record_id", "flag", "measure"}
+
+
+def planner_notes(names):
+    """Confirmed field meanings for the query planner, one line per dataset.
+
+    Only meanings a person confirmed are listed (suggestions are not facts).
+    Example line: ``- crm_accounts: technology=tech_stack, company_name=Org Name``.
+    """
+
+    names = sorted(set(names or []))[:200]
+    if not names:
+        return ""
+    newest = {}
+    try:
+        for doc in mappings.find({"name": {"$in": names}, "status": "confirmed"},
+                                 {"name": 1, "mapping_version": 1, "columns": 1}).sort("mapping_version", 1):
+            newest[doc["name"]] = doc  # ascending sort: the last one kept is the newest
+    except Exception:  # noqa: BLE001 - no mapping store: nothing to add
+        return ""
+    lines = []
+    for name in names:
+        doc = newest.get(name)
+        if not doc:
+            continue
+        pairs = [f"{c['semantic']}={c['field']}" for c in doc.get("columns") or []
+                 if c.get("semantic") and c["semantic"] not in PLANNER_SKIP]
+        if pairs:
+            lines.append(f"- {name}: " + ", ".join(pairs[:40]))
+    if not lines:
+        return ""
+    return ("Confirmed field meanings (semantic=field, reviewed by a person):\n" + "\n".join(lines) + "\n"
+            "Use them to pick fields: a question about a technology or vendor (e.g. 'companies using AWS') "
+            "filters the field marked technology with a case-insensitive match on that name; company, country, "
+            "industry, revenue and employee questions use the fields marked with those meanings. A meaning not "
+            "listed here is not confirmed: fall back to the field names and say so.")
+
+
 def save(name, suggestion, columns, actor_name, status, dataset_version=None, note=""):
     last = latest(name)
     version = ((last or {}).get("mapping_version") or 0) + 1

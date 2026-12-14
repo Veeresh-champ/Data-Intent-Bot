@@ -259,3 +259,46 @@ def test_organisation_and_vendor_names_are_companies():
     assert found["org_name"]["semantic"] == "company_name"
     assert found["vendor"]["semantic"] == "company_name"
     assert found["tool"]["semantic"] == "technology"
+
+
+def test_planner_notes_list_only_confirmed_meanings():
+    from backend import semantic_mapping as sm
+
+    sm.mappings.delete_many({"name": {"$in": ["pn_confirmed", "pn_suggested"]}})
+    try:
+        sm.mappings.insert_many([
+            {"name": "pn_confirmed", "mapping_version": 1, "status": "confirmed",
+             "columns": [{"field": "tech_stack", "semantic": "deployment_type"}]},
+            {"name": "pn_confirmed", "mapping_version": 2, "status": "confirmed",
+             "columns": [{"field": "tech_stack", "semantic": "technology"},
+                         {"field": "Org Name", "semantic": "company_name"},
+                         {"field": "notes", "semantic": "text"}]},
+            {"name": "pn_suggested", "mapping_version": 1, "status": "suggested",
+             "columns": [{"field": "cloud", "semantic": "technology"}]},
+        ])
+        notes = sm.planner_notes(["pn_confirmed", "pn_suggested", "pn_missing"])
+        assert "- pn_confirmed: technology=tech_stack, company_name=Org Name" in notes
+        assert "deployment_type" not in notes  # older version ignored
+        assert "notes" not in notes.split("Use them")[0]  # plain text columns left out
+        assert "pn_suggested" not in notes  # suggestions are not facts
+        assert "companies using AWS" in notes
+        assert sm.planner_notes([]) == "" and sm.planner_notes(["pn_missing"]) == ""
+    finally:
+        sm.mappings.delete_many({"name": {"$in": ["pn_confirmed", "pn_suggested"]}})
+
+
+def test_summary_for_datacards():
+    from backend import semantic_mapping as sm
+
+    sm.mappings.delete_many({"name": "dc_summary"})
+    try:
+        assert sm.summary("dc_summary") is None
+        sm.mappings.insert_many([
+            {"name": "dc_summary", "mapping_version": 1, "status": "suggested",
+             "columns": [{"field": "a", "status": "needs_review"}, {"field": "b", "status": "suggested"}]},
+            {"name": "dc_summary", "mapping_version": 2, "status": "confirmed",
+             "columns": [{"field": "a", "status": "confirmed"}, {"field": "b", "status": "confirmed"}]},
+        ])
+        assert sm.summary("dc_summary") == {"version": 2, "status": "confirmed", "needs_review": 0, "columns": 2}
+    finally:
+        sm.mappings.delete_many({"name": "dc_summary"})

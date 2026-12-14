@@ -240,6 +240,19 @@ function DatasetCard({
             <Clock size={11} /> Temporary{dataset.expires_at ? ` · until ${new Date(dataset.expires_at).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}` : ""}
           </span>
         )}
+        {dataset.version != null && (
+          <span className="qc-tag" title={dataset.updated_at ? `Imported ${new Date(dataset.updated_at).toLocaleString()}` : undefined}>
+            v{dataset.version}{dataset.updated_at ? ` · updated ${new Date(dataset.updated_at).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })}` : ""}
+          </span>
+        )}
+        {dataset.mapping && (
+          <span className="qc-tag qc-mapping-state" data-state={dataset.mapping.status === "confirmed" && !dataset.mapping.needs_review ? "confirmed" : "review"}
+                title="Meaning of each column (semantic mapping). Confirmed meanings guide how questions are answered.">
+            {dataset.mapping.status === "confirmed"
+              ? `Meanings confirmed · v${dataset.mapping.version}`
+              : `Meanings suggested · ${dataset.mapping.needs_review ? `${dataset.mapping.needs_review} to review` : "not confirmed"}`}
+          </span>
+        )}
         {score != null && (
           <button type="button" className="qc-tag" onClick={() => setOpen(open === "quality" ? "" : "quality")} aria-expanded={open === "quality"}>
             <span className="qc-quality" data-level={score >= 80 ? "good" : score >= 60 ? "warning" : "critical"}>Quality {score}</span>
