@@ -1,12 +1,11 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { AgentInterface, useNav } from "@openuidev/react-ui";
 import {
   CalendarClock,
   ChevronDown,
   Database,
-  ExternalLink,
   Lightbulb,
   LogOut,
   Moon,
@@ -21,8 +20,8 @@ import {
   Workflow,
 } from "lucide-react";
 
+import { ZoomMeetingsDialog } from "@/components/zoom-meetings";
 import { can, logout, ROLE_LABELS, roleLabel, type SessionUser } from "@/lib/api";
-import { zoomSchedulerUrl } from "@/lib/scheduler";
 import { useLocalStorage } from "@/lib/use-browser";
 
 /** Tool pages, each rendered by an <AgentInterface.Route> in cloud-chat.tsx.
@@ -135,22 +134,23 @@ function SearchShortcut() {
   return null;
 }
 
-/** Opens the Zoom Scheduler booking page in a new tab (lib/scheduler.ts). */
+/** Meetings: the Zoom Scheduler booking page and Zoom meeting creation (components/zoom-meetings.tsx). */
 function BookMeetingItem() {
-  const url = zoomSchedulerUrl();
-  if (!url) return null;
+  const [open, setOpen] = useState(false);
   return (
-    <AgentInterface.SidebarItem
-      icon={<CalendarClock size={16} />}
-      trailing={<ExternalLink size={13} aria-hidden="true" />}
-      aria-label="Book a meeting (opens Zoom Scheduler in a new tab)"
-      onClick={(event) => {
-        event.stopPropagation();
-        window.open(url, "_blank", "noopener,noreferrer");
-      }}
-    >
-      Book a meeting
-    </AgentInterface.SidebarItem>
+    <>
+      <AgentInterface.SidebarItem
+        icon={<CalendarClock size={16} />}
+        aria-label="Meetings: book through Zoom Scheduler or create a Zoom meeting"
+        onClick={(event) => {
+          event.stopPropagation();
+          setOpen(true);
+        }}
+      >
+        Meetings
+      </AgentInterface.SidebarItem>
+      {open && <ZoomMeetingsDialog onClose={() => setOpen(false)} />}
+    </>
   );
 }
 
