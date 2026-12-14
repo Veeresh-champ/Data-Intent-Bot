@@ -64,6 +64,8 @@ mcp = FastMCP(
         "uploaded. Start with list_datasets to see what exists. "
         "Use ask_data for factual questions, find_opportunities for business use cases, and "
         "profile_options + match_profile to find accounts that fit the person you work for. "
+        "inspect_dataset explains each field's meaning; get_insights and get_analytics return computed "
+        "findings; get_data_provenance shows the file, worksheet and source rows behind a result. "
         "Pass caller_context (one line about the person you work for: role, industry, market, goal) "
         "so results can be judged against their needs. Answers include the executed query and rows: "
         "quote values from the rows, never invent them. status 'unanswerable' or 'no_data' means the "
@@ -200,6 +202,47 @@ async def match_profile(ctx: Context,
                     "revenues": revenues or [], "growth": growth},
     }
     return await _call("POST", "/api/agent/match", ctx, caller_context, json=body)
+
+
+@mcp.tool()
+async def inspect_dataset(dataset: str, ctx: Context, project: str | None = None) -> dict:
+    """One dataset in depth: row count, source file and worksheet, data quality, and what each field
+    means (semantic mapping with confidence and review status). Use it before writing questions that
+    depend on a specific field, e.g. which column holds the technology or the country.
+    """
+
+    params = {"project": _project(project)} if _project(project) else None
+    return await _call("GET", f"/api/agent/datasets/{dataset}/inspect", ctx, params=params)
+
+
+@mcp.tool()
+async def get_insights(dataset: str, ctx: Context, project: str | None = None) -> dict:
+    """Ranked, evidence-based findings computed from every record of one dataset (concentration,
+    outliers, gaps, leaders). Each finding carries its numbers; quote them, never invent new ones.
+    """
+
+    params = {k: v for k, v in {"collection": dataset, "project": _project(project)}.items() if v}
+    return await _call("GET", "/api/agent/insights", ctx, params=params)
+
+
+@mcp.tool()
+async def get_analytics(dataset: str, ctx: Context, project: str | None = None) -> dict:
+    """Computed analytics for one dataset: KPIs, distributions, comparisons and the analyses the data
+    supports. Analyses the data cannot support are left out rather than estimated.
+    """
+
+    params = {k: v for k, v in {"collection": dataset, "project": _project(project)}.items() if v}
+    return await _call("GET", "/api/agent/analytics", ctx, params=params)
+
+
+@mcp.tool()
+async def get_data_provenance(query: dict, ctx: Context, project: str | None = None) -> dict:
+    """Where a result came from. Pass the exact `query` object an ask_data answer returned. Returns the
+    dataset, file, worksheet, original column names, filters, calculation, mapping version and the real
+    source row numbers in the original file (or the reason they cannot be listed).
+    """
+
+    return await _call("POST", "/api/agent/provenance", ctx, json={"query": query, "project": _project(project)})
 
 
 @mcp.resource("queryable://manifest")

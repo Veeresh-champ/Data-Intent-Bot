@@ -11,6 +11,10 @@ questions agents really send and which answers helped.
     GET  /api/agent/opportunities?project= -> use cases backed by field-level evidence
     GET  /api/agent/profile-options        -> valid industries / countries / bands for match
     POST /api/agent/match                  -> accounts ranked against a customer profile
+    GET  /api/agent/datasets/{name}/inspect -> profile, field meanings (mapping), quality, source file
+    GET  /api/agent/insights?collection=   -> evidence-based findings for one dataset
+    GET  /api/agent/analytics?collection=  -> computed analytics (KPIs, distributions) for one dataset
+    POST /api/agent/provenance             -> where a query's numbers come from (validated query only)
 
     GET  /api/admin/agent-queries          -> the query log and its summary (admins)
 
@@ -32,7 +36,7 @@ from datetime import datetime, timedelta, timezone
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from backend import account, opportunities
+from backend import account, opportunities, provenance, semantic_mapping
 from backend import permissions
 from backend.auth import require_user
 from backend.db import business_collection_names, db, project_scope
@@ -228,6 +232,14 @@ MANIFEST = {
          "use_when": "Valid industries, countries and size bands before calling match_profile."},
         {"name": "match_profile", "method": "POST", "path": "/api/agent/match",
          "use_when": "Rank accounts that fit the person's ideal customer profile."},
+        {"name": "inspect_dataset", "method": "GET", "path": "/api/agent/datasets/{name}/inspect",
+         "use_when": "What each field of one dataset means (mapping, confidence), its quality and source file."},
+        {"name": "get_insights", "method": "GET", "path": "/api/agent/insights?collection=",
+         "use_when": "Evidence-based findings computed from every record of one dataset."},
+        {"name": "get_analytics", "method": "GET", "path": "/api/agent/analytics?collection=",
+         "use_when": "KPIs, distributions and the analyses one dataset supports."},
+        {"name": "get_data_provenance", "method": "POST", "path": "/api/agent/provenance",
+         "use_when": "File, worksheet, columns and source rows behind a query that ask_data returned."},
     ],
     "limits": {"rows_returned": MAX_ROWS, "read_only": True, "pii": "masked"},
 }
@@ -405,6 +417,116 @@ def match_profile(payload: opportunities.MatchRequest, request: Request, user=De
             raise HTTPException(status_code=400, detail={"code": "bad_request", "message": str(error)})
     status = "answered" if result["total"] else "no_data"
     _log(request, user, "match_profile", payload.model_dump(), status, started, row_count=result["total"])
+    return result
+
+
+def _readable_dataset(user, project, name):
+    allowed = _scope(user, project)
+    with project_scope(allowed):
+        names = set(business_collection_names())
+    if name not in names:
+        raise HTTPException(status_code=404, detail={"code": "dataset_not_found",
+                                                     "message": f"No dataset '{name}' is available to you."})
+    return allowed
+
+
+@router.get("/datasets/{name}/inspect")
+def inspect_dataset(name: str, request: Request, project: str | None = None, user=Depends(require_user)):
+    """One dataset in depth: row count, source file, quality and what each field means."""
+
+    started = time.perf_counter()
+    allowed = _readable_dataset(user, project, name)
+    with project_scope(allowed):
+        meta = db["app_datasets"].find_one({"name": name}, {"_id": 0}) or {}
+        stored = semantic_mapping.latest(name)
+        if stored:
+            mapping = {k: v for k, v in stored.items() if k != "_id"}
+        else:
+            suggestion, _ = semantic_mapping._live_suggestion(name)
+            mapping = {"mapping_version": 0, "status": "suggested", **suggestion}
+    fields = [{"field": c["field"], "original": c.get("original"), "type": c.get("data_type"),
+               "meaning": c.get("semantic"), "label": c.get("label"), "category": c.get("category"),
+               "confidence": c.get("confidence"), "status": c.get("status"), "samples": c.get("samples", [])}
+              for c in mapping.get("columns", [])]
+    body = {
+        "name": name,
+        "label": meta.get("label") or name.replace("_", " ").title(),
+        "documents": db[name].estimated_document_count(),
+        "source": {"filename": meta.get("filename"), "sheet": meta.get("sheet"), "version": meta.get("version"),
+                   "uploaded_at": meta["uploaded_at"].isoformat() if hasattr(meta.get("uploaded_at"), "isoformat") else None}
+        if meta else {"filename": None, "note": "built-in collection"},
+        "quality": {k: (meta.get("quality") or {}).get(k) for k in ("score", "completeness", "duplicate_rows", "missing_values")}
+        if meta.get("quality") else None,
+        "mapping": {"version": mapping.get("mapping_version"), "status": mapping.get("status"),
+                    "needs_review": sum(1 for f in fields if f["status"] == "needs_review")},
+        "fields": fields,
+        "relationships": mapping.get("relationships"),
+    }
+    _log(request, user, "inspect_dataset", {"dataset": name}, "answered", started, row_count=len(fields))
+    return body
+
+
+def _analytics_allowed(user):
+    if not permissions.has(user, "analytics:read"):
+        raise HTTPException(status_code=403, detail={"code": "forbidden", "message": "Your role cannot read analytics."})
+
+
+@router.get("/insights")
+def get_insights(collection: str, request: Request, project: str | None = None, user=Depends(require_user)):
+    """Ranked findings computed from every record of one dataset (no AI wording)."""
+
+    from backend import auto_insights  # local: heavy module
+
+    _analytics_allowed(user)
+    started = time.perf_counter()
+    allowed = _readable_dataset(user, project, collection)
+    with project_scope(allowed):
+        result = auto_insights.analyze(collection)
+    _log(request, user, "get_insights", {"collection": collection}, "answered", started,
+         row_count=len(result.get("insights") or []))
+    return result
+
+
+@router.get("/analytics")
+def get_analytics(collection: str, request: Request, project: str | None = None, user=Depends(require_user)):
+    """KPIs, distributions and the other computed analytics of one dataset."""
+
+    from backend import project_lab  # local: heavy module
+
+    _analytics_allowed(user)
+    started = time.perf_counter()
+    allowed = _readable_dataset(user, project, collection)
+    with project_scope(allowed):
+        result = project_lab.dataset_lab(collection)
+    _log(request, user, "get_analytics", {"collection": collection}, "answered", started,
+         row_count=len(result.get("analytics") or []))
+    return result
+
+
+class ProvenanceRequest(BaseModel):
+    query: dict
+    project: str | None = None
+
+
+@router.post("/provenance")
+def get_data_provenance(payload: ProvenanceRequest, request: Request, user=Depends(require_user)):
+    """Source of a query's result: datasets, file, worksheet, columns, filters, real source rows.
+
+    The query goes through the same validator as the chat (read-only allowlist,
+    the caller's datasets only) before anything is read.
+    """
+
+    from backend.validator import validate_query  # local: validator imports schema discovery
+
+    started = time.perf_counter()
+    allowed = _scope(user, payload.project)
+    with project_scope(allowed):
+        if not validate_query(payload.query):
+            _log(request, user, "get_data_provenance", {"query": payload.query}, "bad_request", started)
+            raise HTTPException(status_code=400, detail={
+                "code": "invalid_query", "message": "The query did not pass validation (read-only, your datasets only)."})
+        result = provenance.build(payload.query)
+    _log(request, user, "get_data_provenance", {"collection": payload.query.get("collection")}, "answered", started)
     return result
 
 
