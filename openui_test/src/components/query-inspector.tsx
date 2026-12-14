@@ -49,6 +49,22 @@ type ProvenanceDataset = {
   imported_by?: string | null;
   imported_at?: string | null;
   rows?: number | null;
+  row_kind?: string | null;
+  mapping?: { mapping_version: number; status: string } | null;
+  original_columns?: Record<string, string>;
+};
+
+type SourceRows = {
+  available: boolean;
+  reason?: string;
+  filename?: string | null;
+  sheet?: string | null;
+  row_word?: string;
+  matching_records?: number;
+  rows?: number[];
+  shown?: number;
+  exact?: boolean;
+  scope?: string;
 };
 
 type Provenance = {
@@ -59,7 +75,37 @@ type Provenance = {
   filters: unknown[];
   calculation: string;
   note: string;
+  explanation?: string;
+  source_rows?: SourceRows;
+  query_id?: string;
+  rows_returned?: number | null;
 };
+
+/** Real file rows behind the result, or the reason they cannot be listed (never invented). */
+function SourceRowsPanel({ rows }: { rows: SourceRows }) {
+  if (!rows.available) {
+    return <p className="qi-columns"><span>Source rows</span><em className="qi-muted">{rows.reason}</em></p>;
+  }
+  const word = rows.row_word ?? "row";
+  const list = rows.rows ?? [];
+  return (
+    <div className="pv-rows">
+      <p className="qi-columns">
+        <span>Source rows</span>
+        <em className="qi-muted">
+          {(rows.matching_records ?? 0).toLocaleString()} {rows.scope}
+          {rows.sheet ? ` · worksheet ${rows.sheet}` : ""}
+          {list.length < (rows.matching_records ?? 0) ? ` · first ${list.length} shown` : ""}
+        </em>
+      </p>
+      {list.length > 0 && (
+        <div className="pv-rows__list" aria-label={`${word} numbers in the original file`}>
+          {list.map((n) => <span key={n} title={`${word} ${n} of ${rows.filename ?? "the file"}`}>{word} {n}</span>)}
+        </div>
+      )}
+    </div>
+  );
+}
 
 /** Where an internal answer's numbers came from: dataset, version, file, columns, filters. */
 function ProvenancePanel({ data }: { data: Provenance }) {
@@ -87,7 +133,25 @@ function ProvenancePanel({ data }: { data: Provenance }) {
           </li>
         ))}
       </ul>
+      {data.explanation && <p className="qi-prov__calc"><strong>Where this came from:</strong> {data.explanation}</p>}
       {data.calculation && <p className="qi-prov__calc"><strong>Calculation:</strong> {data.calculation}</p>}
+      {data.columns.length > 0 && (
+        <p className="qi-columns">
+          <span>Columns</span>
+          {data.columns.map((c) => {
+            const original = data.datasets[0]?.original_columns?.[c];
+            return <code key={c} title={original ? `Column "${original}" in the file` : undefined}>{original ? `${original} → ${c}` : c}</code>;
+          })}
+        </p>
+      )}
+      {data.datasets[0]?.mapping && (
+        <p className="qi-columns">
+          <span>Field meanings</span>
+          <em className="qi-muted">mapping v{data.datasets[0].mapping.mapping_version} · {data.datasets[0].mapping.status === "confirmed" ? "confirmed by a person" : "suggested, not yet confirmed"}</em>
+        </p>
+      )}
+      {data.source_rows && <SourceRowsPanel rows={data.source_rows} />}
+      {data.query_id && <p className="qi-columns"><span>Query ID</span><code>{data.query_id}</code></p>}
       <p className="qi-columns">
         <span>Filters</span>
         {data.filters.length ? data.filters.map((f, i) => <code key={i}>{JSON.stringify(f)}</code>) : <em className="qi-muted">none (all records)</em>}

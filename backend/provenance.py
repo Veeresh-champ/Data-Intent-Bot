@@ -9,9 +9,17 @@ inspector can show it, and each part is labelled with its trust level:
 * ``verified``  - read from approved internal data by a validated query
 * ``external``  - published web information (web research lane)
 * ``ai``        - wording written by the language model
+
+Source rows: for uploaded datasets every stored record remembers the file
+row it came from (``data_catalog.source_rows``). ``source_records`` runs the
+query's own leading filter again (read-only, time-limited) and reports the
+real row numbers of the matching records. When that is not possible (built-in
+data, a filter on computed fields, data imported before row tracking) it
+says why instead of inventing row numbers.
 """
 
-from backend.db import db
+from backend.config import settings
+from backend.db import db, read_db
 
 TRUST_LABELS = {
     "verified": "Verified internal data",
@@ -177,7 +185,7 @@ def calculation(query):
 def dataset_record(name):
     """Identity of one dataset: catalog metadata plus live row count."""
 
-    meta = db["app_datasets"].find_one({"name": name}, {"_id": 0, "columns": 0, "quality": 0}) or {}
+    meta = db["app_datasets"].find_one({"name": name}, {"_id": 0, "quality": 0, "report": 0}) or {}
     try:
         rows = db[name].estimated_document_count()
     except Exception:  # noqa: BLE001
@@ -194,17 +202,164 @@ def dataset_record(name):
         "imported_at": uploaded.isoformat() if hasattr(uploaded, "isoformat") else uploaded,
         "content_sha256": (meta.get("content_sha256") or "")[:16] or None,
         "rows": rows,
+        "row_kind": meta.get("row_kind"),
+        "mapping": _mapping_ref(name),
+        "original_columns": {c["name"]: c["original"] for c in meta.get("columns") or []
+                             if c.get("original") and c.get("original") != c["name"]},
     }
+
+
+def _mapping_ref(name):
+    try:
+        from backend import semantic_mapping
+
+        doc = semantic_mapping.latest(name)
+    except Exception:  # noqa: BLE001 - provenance never fails on a missing mapping store
+        return None
+    if not doc:
+        return None
+    return {"mapping_version": doc.get("mapping_version"), "status": doc.get("status")}
+
+
+SAMPLE_SOURCE_ROWS = 20
+_ROW_WORD = {"row": "worksheet row", "line": "line", "record": "record"}
+
+
+def leading_filter(query):
+    """(filter on stored records, exact) for the records a query reads from its main collection.
+
+    ``exact`` is False when a later filter (after grouping) narrows the
+    result further: the rows found are then the ones the calculation read,
+    not only the ones shown. None when the filter uses computed fields.
+    """
+
+    if not isinstance(query, dict):
+        return None, False
+    op = query.get("operation") or "find"
+    if op in ("find", "count", "distinct"):
+        filters = query.get("filters") or {}
+        return (filters if isinstance(filters, dict) else None), True
+    clauses, exact, leading = [], True, True
+    for stage in query.get("pipeline") or []:
+        if not isinstance(stage, dict) or len(stage) != 1:
+            return None, False
+        (op_name, body), = stage.items()
+        if op_name == "$match" and leading:
+            if not isinstance(body, dict):
+                return None, False
+            if body:
+                clauses.append(body)
+            continue
+        if op_name in ("$sort", "$limit", "$skip", "$project", "$group", "$count", "$sortByCount", "$facet",
+                       "$bucket", "$bucketAuto", "$unwind", "$addFields", "$set", "$lookup", "$unionWith"):
+            leading = False
+            continue
+        if op_name == "$match":
+            exact = False  # filters a computed result: the rows below are what the calculation read
+            continue
+        leading = False
+    if not clauses:
+        return {}, exact
+    return (clauses[0] if len(clauses) == 1 else {"$and": clauses}), exact
+
+
+def source_records(query, limit=SAMPLE_SOURCE_ROWS):
+    """Real file row numbers of the records a query read (uploaded datasets only)."""
+
+    name = query.get("collection") if isinstance(query, dict) else None
+    if not isinstance(name, str):
+        return {"available": False, "reason": "No dataset was read."}
+    meta = db["app_datasets"].find_one({"name": name}, {"_id": 0, "sheet": 1, "filename": 1, "row_kind": 1})
+    if not meta:
+        return {"available": False, "reason": "Built-in collection: it has no source file, so no file rows exist."}
+    filters, exact = leading_filter(query)
+    if filters is None:
+        return {"available": False, "reason": "The filter uses computed values, so source rows cannot be "
+                                              "listed exactly. The dataset and columns above still apply."}
+    collection = read_db[name]
+    total = collection.count_documents(filters, maxTimeMS=settings.mongo_max_time_ms)
+    ids = [doc["_id"] for doc in collection.find(filters, {"_id": 1}, limit=limit,
+                                                 max_time_ms=settings.mongo_max_time_ms)]
+    from backend import data_catalog  # local: data_catalog is a large module with its own imports
+
+    refs = data_catalog.source_row_refs(name, ids)
+    if ids and not refs:
+        return {"available": False, "matching_records": total,
+                "reason": "This dataset was imported before row tracking was added. Import it again to get "
+                          "row references."}
+    kind = meta.get("row_kind") or "row"
+    rows = sorted(ref["row"] for ref in refs.values() if ref.get("row") is not None)
+    sheet = next((ref.get("sheet") for ref in refs.values() if ref.get("sheet")), None) or meta.get("sheet")
+    return {
+        "available": True,
+        "filename": meta.get("filename"),
+        "sheet": sheet,
+        "row_kind": kind,
+        "row_word": _ROW_WORD.get(kind, "row"),
+        "matching_records": total,
+        "rows": rows,
+        "shown": len(rows),
+        "exact": exact,
+        "scope": ("records that passed the query's filters" if filters else "every record of the dataset")
+                 + ("" if exact else " (the result was narrowed further after the calculation)"),
+    }
+
+
+def explanation(record, columns, source):
+    """One plain sentence: where the result came from."""
+
+    if not record:
+        return ""
+    parts = [f"Calculated from the {'uploaded ' if record.get('filename') else ''}dataset "
+             f"'{record.get('label') or record.get('name')}'"]
+    if record.get("filename"):
+        parts.append(f"file {record['filename']}")
+    if record.get("sheet"):
+        parts.append(f"worksheet {record['sheet']}")
+    originals = record.get("original_columns") or {}
+    if columns:
+        shown = [originals.get(c, c) for c in columns[:6]]
+        parts.append("using the column(s) " + ", ".join(shown))
+    text = ", ".join(parts)
+    if source and source.get("available"):
+        text += (f", from {source['matching_records']:,} source record(s)"
+                 + (f" (e.g. {source['row_word']}s {', '.join(str(r) for r in source['rows'][:5])})"
+                    if source.get("rows") else ""))
+    if record.get("version"):
+        text += f"; dataset version {record['version']}"
+    return text + "."
+
+
+def query_fingerprint(query):
+    """Stable identifier of a query (same query -> same id), for tracing a result back to it."""
+
+    import hashlib
+    import json
+
+    try:
+        text = json.dumps(query, sort_keys=True, default=str)
+    except (TypeError, ValueError):
+        text = repr(query)
+    return "q_" + hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
 
 
 def build(query, rows_returned=None, truncated=False):
     """Provenance for one executed, validated query."""
 
+    records = [dataset_record(name) for name in datasets_in(query)]
+    columns = columns_used(query)
+    try:
+        rows = source_records(query)
+    except Exception as error:  # noqa: BLE001 - reporting only
+        rows = {"available": False, "reason": f"Source rows could not be read ({type(error).__name__})."}
     return {
         "trust": "verified",
         "trust_label": TRUST_LABELS["verified"],
-        "datasets": [dataset_record(name) for name in datasets_in(query)],
-        "columns": columns_used(query),
+        "datasets": records,
+        "columns": columns,
+        "source_rows": rows,
+        "explanation": explanation(records[0] if records else None, columns, rows),
+        "query_id": query_fingerprint(query),
         "filters": filters_applied(query),
         "calculation": calculation(query),
         "rows_returned": rows_returned,

@@ -47,6 +47,7 @@ export function ImportPatchbay({
   onChange,
   confirmed,
   onConfirm,
+  hideConfirm = false,
 }: {
   columns: DetectedColumn[];
   rows: Record<string, unknown>[];
@@ -56,6 +57,8 @@ export function ImportPatchbay({
   onChange: (next: Mapping) => void;
   confirmed: boolean;
   onConfirm: (value: boolean) => void;
+  /** The workspace asks for confirmation on its Validate step instead. */
+  hideConfirm?: boolean;
 }) {
   const check: MappingCheck = checkMapping(columns, mapping, targets);
   const existing = targets?.length ? targets : null;
@@ -192,11 +195,13 @@ export function ImportPatchbay({
         </details>
       )}
 
-      <label className="qp__confirm">
-        <input type="checkbox" checked={confirmed} disabled={check.errors.length > 0} onChange={(event) => onConfirm(event.target.checked)} />
-        <CheckCircle2 size={15} aria-hidden="true" />
-        The mapping is correct
-      </label>
+      {!hideConfirm && (
+        <label className="qp__confirm">
+          <input type="checkbox" checked={confirmed} disabled={check.errors.length > 0} onChange={(event) => onConfirm(event.target.checked)} />
+          <CheckCircle2 size={15} aria-hidden="true" />
+          The mapping is correct
+        </label>
+      )}
     </section>
   );
 }

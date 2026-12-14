@@ -20,6 +20,11 @@ queryable, even when ``QUERYABLE_COLLECTIONS`` restricts the sample data.
     GET    /api/catalog/{name}/original     -> download the file exactly as it was uploaded
     GET    /api/catalog/{name}/compare      -> original cells next to the standardized records
     GET    /api/catalog/{name}/view         -> the original file as a spreadsheet grid (sheets, pages)
+    GET    /api/catalog/{name}/mapping      -> semantic field mapping (see backend/semantic_mapping.py)
+
+Every stored record keeps a reference to the row it came from (worksheet row
+for Excel, line for CSV, record number for JSON) in ``app_dataset_rows``, so
+provenance can point at real source rows instead of inventing them.
 
 Every import keeps the uploaded file unchanged and is tracked as a job with
 timed stages (see ``backend/data_pipeline.py``). The real format is read from
@@ -49,6 +54,7 @@ import csv
 import hashlib
 import io
 import json
+import logging
 import os
 import re
 import zipfile
@@ -57,7 +63,7 @@ from datetime import date, datetime, time, timedelta, timezone
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile
 from pydantic import BaseModel, Field
 
-from backend import data_pipeline, permissions
+from backend import data_pipeline, permissions, semantic_mapping
 from backend import product_analytics
 from backend.admin import _audit
 from backend.config import INTERNAL_COLLECTIONS
@@ -67,16 +73,21 @@ from backend.geo import lookup as geo_lookup
 from backend.guardrails import redact_pii
 from backend.schema_discovery import clear_schema_cache, get_schema
 
+logger = logging.getLogger(__name__)
+
 router = APIRouter(prefix="/api/catalog", tags=["catalog"])
 
 datasets = db["app_datasets"]
 # One record per import: version history, source file and content hash.
 versions = db["app_dataset_versions"]
+# One record per stored row: {_id: record id, d: dataset, v: version, r: source row, s: sheet}.
+source_rows = db["app_dataset_rows"]
 
 MAX_FILE_BYTES = 15 * 1024 * 1024
 MAX_ROWS = 100_000
 MAX_COLUMNS = 300
 PREVIEW_ROWS = 8
+WORKSPACE_ROWS = 200  # rows sent to the full-screen import workspace (spreadsheet preview)
 BATCH = 1000
 NAME_PATTERN = re.compile(r"^[a-z][a-z0-9_]{1,47}$")
 ALLOWED_SUFFIXES = (".csv", ".tsv", ".txt", ".xlsx", ".xlsm", ".json", ".jsonl", ".ndjson")
@@ -97,6 +108,8 @@ def ensure_indexes():
     datasets.create_index("name", unique=True)
     versions.create_index([("name", 1), ("version", -1)])
     versions.create_index("content_sha256")
+    source_rows.create_index([("d", 1), ("r", 1)])
+    semantic_mapping.ensure_indexes()
     data_pipeline.ensure_indexes()
     purge_expired()
 
@@ -137,6 +150,8 @@ def _remove_dataset(name, invalidate=True):
     file_ids = set(versions.distinct("file_id", {"name": name})) | set(
         data_pipeline.import_jobs.distinct("file_id", {"dataset": name}))
     versions.delete_many({"name": name})
+    source_rows.delete_many({"d": name})
+    semantic_mapping.remove(name)
     data_pipeline.import_jobs.delete_many({"dataset": name})
     data_pipeline.release_originals(
         file_ids, lambda file_id: bool(versions.find_one({"file_id": file_id}, {"_id": 1})
@@ -244,14 +259,16 @@ def apply_column_map(parsed, mapping):
         if column.get("derived_from") in final:
             renamed["derived_from"] = final[column["derived_from"]]
         columns.append(renamed)
-    documents = []
-    for doc in parsed["documents"]:
+    documents, rows = [], []
+    numbers = parsed.get("source_rows") or [None] * len(parsed["documents"])
+    for doc, number in zip(parsed["documents"], numbers):
         mapped = {final[key]: value for key, value in doc.items() if key in final}
         if mapped:
             documents.append(mapped)
+            rows.append(number)
     report = dict(parsed.get("report") or {})
     report["column_map"] = {source: target or None for source, target in mapping.items()}
-    return {**parsed, "columns": columns, "documents": documents, "report": report}
+    return {**parsed, "columns": columns, "documents": documents, "source_rows": rows, "report": report}
 
 
 def dataset_name(filename):
@@ -762,7 +779,9 @@ def _read_file(filename, content, sheet=None):
         rows = _read_json(content)
     else:
         rows, sheets, sheet_used = _read_xlsx(content, sheet)
-    return {"rows": rows, "sheets": sheets, "sheet": sheet_used, "delimiter": delimiter}
+    # How a row number points back into the file: worksheet row, text line, or JSON record.
+    row_kind = "record" if suffix in {".json", ".jsonl", ".ndjson"} else "line" if delimiter else "row"
+    return {"rows": rows, "sheets": sheets, "sheet": sheet_used, "delimiter": delimiter, "row_kind": row_kind}
 
 
 TITLE_SCAN_ROWS = 10
@@ -776,7 +795,9 @@ def _title_rows(rows):
     columns wide. They are skipped (and reported), never guessed at otherwise.
     """
 
-    width = max(len(row) for row in rows)
+    # Width up to the last filled cell: Excel rows arrive padded to the read limit,
+    # which would otherwise make every real header look "narrow".
+    width = max((max((i for i, cell in enumerate(row) if cell != ""), default=-1) + 1) for row in rows)
     if width < 3:
         return 0
     needed = (width + 1) // 2
@@ -794,14 +815,20 @@ def _extract_table(raw):
 
     rows = raw["rows"]
     rows = [[_cell_text(c) if not isinstance(c, str) else c.strip() for c in row] for row in rows]
+    # 1-based position of every row in the file, kept through the steps below. For JSON the
+    # first row is the synthesized header, so record n sits at position n + 1.
+    offset = 0 if raw.get("row_kind") == "record" else 1
+    numbers = [index + offset for index in range(len(rows))]
     blank = sum(1 for row in rows if not any(cell != "" for cell in row))
-    rows = [row for row in rows if any(cell != "" for cell in row)]
+    kept = [(n, row) for n, row in zip(numbers, rows) if any(cell != "" for cell in row)]
+    numbers, rows = [n for n, _ in kept], [row for _, row in kept]
     if len(rows) < 2:
         raise _bad("bad_file", "The file needs a header row and at least one data row.")
 
     skipped = _title_rows(rows)
     titles = [next(cell for cell in row if cell != "") for row in rows[:skipped]]
     rows = rows[skipped:]
+    numbers = numbers[skipped:]
     if len(rows) < 2:
         raise _bad("bad_file", "The file needs a header row and at least one data row.")
 
@@ -819,7 +846,8 @@ def _extract_table(raw):
     grid = [[row[i] if i < len(row) else "" for i in range(width)] for row in body]
     original = [str(header[i]) if i < len(header) else "" for i in range(width)]
     return {"header": original, "grid": grid, "sheets": raw["sheets"], "sheet": raw["sheet"],
-            "delimiter": raw.get("delimiter"), "title_rows": titles, "blank_rows": blank}
+            "delimiter": raw.get("delimiter"), "title_rows": titles, "blank_rows": blank,
+            "row_numbers": numbers[1:], "header_row": numbers[0], "row_kind": raw.get("row_kind") or "row"}
 
 
 def _standardize(table):
@@ -832,7 +860,8 @@ def _standardize(table):
 
     derived, skipped = _derive(columns, types, grid)
 
-    documents = []
+    documents, rows_kept = [], []
+    numbers = table.get("row_numbers") or [None] * len(grid)
     for r, row in enumerate(grid):
         doc = {}
         for column, kind, value in zip(columns, types, row):
@@ -845,6 +874,7 @@ def _standardize(table):
                 if value is not None:
                     doc[extra["name"]] = value
             documents.append(doc)
+            rows_kept.append(numbers[r])
 
     column_info = [
         {"name": name, "original": orig, "type": kind,
@@ -859,6 +889,9 @@ def _standardize(table):
     return {
         "columns": column_info,
         "documents": documents,
+        "source_rows": rows_kept,
+        "row_kind": table.get("row_kind") or "row",
+        "header_row": table.get("header_row"),
         "sheets": table["sheets"],
         "sheet": table["sheet"],
         "quality": quality,
@@ -1013,6 +1046,13 @@ async def preview(
         "quality": parsed["quality"],
         "report": parsed["report"],
         "preview": parsed["documents"][:PREVIEW_ROWS],
+        # Full-screen workspace: more rows, each with the row number it has in the file.
+        "workspace_rows": parsed["documents"][:WORKSPACE_ROWS],
+        "workspace_row_numbers": (parsed.get("source_rows") or [])[:WORKSPACE_ROWS],
+        "row_kind": parsed.get("row_kind"),
+        "header_row": parsed.get("header_row"),
+        "semantic": semantic_mapping.suggest(parsed["columns"], parsed["documents"]),
+        "semantic_fields": semantic_mapping.SEMANTIC_CHOICES,
     }
 
 
@@ -1052,6 +1092,7 @@ async def upload(
     visibility: str | None = Form(None),
     allow_duplicate: bool = Form(False),
     column_map: str | None = Form(None),
+    semantic_map: str | None = Form(None),
     admin=Depends(permissions.require("datasets:create", session_only=True)),
 ):
     """Import one file (or sheet) as a queryable collection, optionally into a project.
@@ -1061,13 +1102,17 @@ async def upload(
 
     ``temporary=true`` is "use without saving": the data can be queried right
     away and is deleted automatically after TEMPORARY_HOURS unless kept.
+
+    ``semantic_map`` (JSON, optional): {detected column: meaning} reviewed in
+    the import workspace; the stored mapping is then marked confirmed.
     """
 
     purge_expired()
     return import_file(file.filename, await _read(file), actor=admin, name=name, label=label,
                        description=description, sheet=sheet, mode=mode, project=project, tags=tags,
                        temporary=temporary, visibility=visibility, allow_duplicate=allow_duplicate,
-                       column_map=parse_column_map(column_map))
+                       column_map=parse_column_map(column_map),
+                       semantic_map=semantic_mapping.parse_semantic_map(semantic_map))
 
 
 def content_hash(content, sheet=None):
@@ -1105,7 +1150,7 @@ def find_duplicate(content_sha256, name, mode, actor):
 
 def import_file(filename, content, actor, name=None, label=None, description="", sheet=None,
                 mode="create", project=None, tags="", temporary=False, visibility=None,
-                allow_duplicate=False, retry_of=None, column_map=None):
+                allow_duplicate=False, retry_of=None, column_map=None, semantic_map=None):
     """Parse, validate and store one sheet. Shared by the upload API, retries and scripts.
 
     Safe by construction: the target project and name are checked before
@@ -1140,7 +1185,7 @@ def import_file(filename, content, actor, name=None, label=None, description="",
 
     params = {"name": (name or "").strip().lower() or None, "label": label, "description": description,
               "sheet": sheet, "mode": mode, "project": project, "tags": tags, "temporary": bool(temporary),
-              "visibility": visibility, "column_map": column_map}
+              "visibility": visibility, "column_map": column_map, "semantic_map": semantic_map}
     file_id, raw_sha = data_pipeline.store_original(filename, content, actor["username"])
     job = data_pipeline.Job.start(owner=actor["username"], filename=filename, file_id=file_id, sha=raw_sha,
                                   size=len(content), params=params, retry_of=retry_of)
@@ -1152,7 +1197,7 @@ def import_file(filename, content, actor, name=None, label=None, description="",
         result = _run_import(job, filename, content, actor, name=name, label=label, description=description,
                              sheet=sheet, mode=mode, target_project=target_project, project=project, tags=tags,
                              temporary=temporary, visibility=visibility, allow_duplicate=allow_duplicate,
-                             file_id=file_id, column_map=column_map)
+                             file_id=file_id, column_map=column_map, semantic_map=semantic_map)
     except BaseException as error:  # noqa: BLE001 - recorded, then re-raised unchanged
         job.fail(error)
         failure = job.doc.get("error") or {}
@@ -1176,7 +1221,7 @@ def import_file(filename, content, actor, name=None, label=None, description="",
 
 
 def _run_import(job, filename, content, actor, *, name, label, description, sheet, mode, target_project,
-                project, tags, temporary, visibility, allow_duplicate, file_id, column_map=None):
+                project, tags, temporary, visibility, allow_duplicate, file_id, column_map=None, semantic_map=None):
     with job.stage("validating"):
         detected = data_pipeline.detect_format(filename, content)
         job.set(format=detected["format"])
@@ -1187,10 +1232,19 @@ def _run_import(job, filename, content, actor, *, name, label, description, shee
     with job.stage("standardizing"):
         parsed = apply_column_map(_standardize(table), column_map)
     with job.stage("saving"):
-        return _save_import(filename, content, actor, parsed, name=name, label=label, description=description,
-                            mode=mode, target_project=target_project, project=project, tags=tags,
-                            temporary=temporary, visibility=visibility, allow_duplicate=allow_duplicate,
-                            file_id=file_id, detected=detected, job=job)
+        result = _save_import(filename, content, actor, parsed, name=name, label=label, description=description,
+                              mode=mode, target_project=target_project, project=project, tags=tags,
+                              temporary=temporary, visibility=visibility, allow_duplicate=allow_duplicate,
+                              file_id=file_id, detected=detected, job=job)
+    try:
+        saved = semantic_mapping.save_for_import(result["name"], parsed, result["version"], actor["username"],
+                                                 semantic_map=semantic_map, column_map=column_map)
+        result["mapping"] = {"mapping_version": saved["mapping_version"], "status": saved["status"],
+                             "needs_review": saved["summary"].get("needs_review", 0)}
+    except Exception:  # noqa: BLE001 - the data is stored; the mapping can be computed again later
+        logger.warning("semantic mapping for %s failed", result["name"], exc_info=True)
+        result["mapping"] = None
+    return result
 
 
 def _save_import(filename, content, actor, parsed, *, name, label, description, mode, target_project, project,
@@ -1221,6 +1275,8 @@ def _save_import(filename, content, actor, parsed, *, name, label, description, 
             "code": "duplicate_import", "message": message + " Tick 'import anyway' to load it again.",
             "dataset": duplicate})
 
+    last = versions.find_one({"name": name}, {"version": 1}, sort=[("version", -1)])
+    version = ((last or {}).get("version") or ((existing or {}).get("version") or (1 if existing else 0))) + 1
     collection = db[name]
     if mode == "append":
         for start in range(0, len(documents), BATCH):
@@ -1236,10 +1292,9 @@ def _save_import(filename, content, actor, parsed, *, name, label, description, 
             staging.drop()
             raise
 
+    _record_source_rows(name, version, parsed, replace=mode != "append")
     now = datetime.now(timezone.utc)
     total = collection.count_documents({})
-    last = versions.find_one({"name": name}, {"version": 1}, sort=[("version", -1)])
-    version = ((last or {}).get("version") or ((existing or {}).get("version") or (1 if existing else 0))) + 1
     clean_label = (label or "").strip()[:80] or name.replace("_", " ").title()
     datasets.update_one(
         {"name": name},
@@ -1249,8 +1304,10 @@ def _save_import(filename, content, actor, parsed, *, name, label, description, 
                 "description": (description or "").strip()[:500],
                 "filename": filename,
                 "sheet": parsed["sheet"],
-                "columns": [{"name": c["name"], "type": c["type"]} for c in parsed["columns"]],
+                "columns": [{"name": c["name"], "type": c["type"], "original": c.get("original") or c["name"]}
+                            for c in parsed["columns"]],
                 "rows": total,
+                "row_kind": parsed.get("row_kind"),
                 "quality": parsed["quality"],
                 "report": parsed["report"],
                 "uploaded_by": (existing or {}).get("uploaded_by") or actor["username"],
@@ -1311,6 +1368,39 @@ def _save_import(filename, content, actor, parsed, *, name, label, description, 
 # Processing jobs, originals, original vs standardized
 # --------------------------------------------------
 
+def _record_source_rows(name, version, parsed, replace):
+    """Remember which file row each stored record came from (``app_dataset_rows``).
+
+    Uses the ``_id`` values MongoDB assigned on insert, so nothing is added
+    to the records themselves and no reader of the dataset changes.
+    """
+
+    numbers = parsed.get("source_rows") or []
+    if replace:
+        source_rows.delete_many({"d": name})
+    batch = []
+    for doc, number in zip(parsed["documents"], numbers):
+        if number is None or "_id" not in doc:
+            continue
+        batch.append({"_id": doc["_id"], "d": name, "v": version, "r": number, "s": parsed.get("sheet")})
+        if len(batch) >= BATCH:
+            source_rows.insert_many(batch, ordered=False)
+            batch = []
+    if batch:
+        source_rows.insert_many(batch, ordered=False)
+
+
+def source_row_refs(name, ids):
+    """{record id: {"row", "sheet", "version"}} for stored records of an uploaded dataset."""
+
+    if not ids:
+        return {}
+    found = {}
+    for ref in source_rows.find({"_id": {"$in": list(ids)}, "d": name}):
+        found[ref["_id"]] = {"row": ref.get("r"), "sheet": ref.get("s"), "version": ref.get("v")}
+    return found
+
+
 def _job_query(user, dataset=None, status=None):
     query = {} if permissions.has(user, "datasets:manage") else {"owner": user["username"]}
     if dataset:
@@ -1361,7 +1451,7 @@ def retry_job(job_id: str, payload: RetryOptions | None = None,
                              project=params.get("project"), tags=params.get("tags") or "",
                              temporary=bool(params.get("temporary")), visibility=params.get("visibility"),
                              allow_duplicate=bool(payload and payload.allow_duplicate), retry_of=job["_id"],
-                             column_map=params.get("column_map"))
+                             column_map=params.get("column_map"), semantic_map=params.get("semantic_map"))
     finally:
         newest = data_pipeline.import_jobs.find_one({"retry_of": job["_id"]}, {"_id": 1}, sort=[("created_at", -1)])
         if newest:

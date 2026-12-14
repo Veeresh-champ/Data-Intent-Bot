@@ -19,7 +19,7 @@ from backend.config import production_problems, settings
 from backend.db import ping, project_scope
 from backend.guardrails import GuardrailViolation, check_question
 from backend import dashboard, insights, project_lab
-from backend import ai_briefing, auto_insights, monitors, suggestions, web_research
+from backend import ai_briefing, auto_insights, monitors, semantic_mapping, suggestions, web_research
 from backend.langchain_agent import run_langchain_agent
 from backend.jev_router import route_question
 from backend.observability import logger, metrics_snapshot
@@ -66,6 +66,7 @@ app.include_router(a2a.router)
 app.include_router(agent_playground.router)
 app.include_router(monitors.router)
 app.include_router(suggestions.router)
+app.include_router(semantic_mapping.router)
 
 executor = ThreadPoolExecutor(max_workers=4)
 
