@@ -6,3 +6,6 @@ e8616d32974209e6808648060e73640bb554b976:tests/test_chat_flow.py:generic-api-key
 3d299ad5ccf5f1240b0e35c99c10d8508eeef956:auth-service/test/sso.test.js:generic-api-key:12
 # Dummy AUTH_INTERNAL_SECRET in an auth-service test config ("test-internal-secret-0123..."), not a real key.
 43bf40d35cc99106f35ae5d236c2d819e409de6c:auth-service/test/config.test.js:generic-api-key:11
+# Dummy treg token and idempotency key in the people-sample Worker tests ("treg_secret_token_value_123"), not real values.
+ea2f4e8f9cf97a8c447c5678b6e18f53417ffe0a:openui_test/tests/people-sample.test.mjs:generic-api-key:12
+ea2f4e8f9cf97a8c447c5678b6e18f53417ffe0a:openui_test/tests/people-sample.test.mjs:generic-api-key:95

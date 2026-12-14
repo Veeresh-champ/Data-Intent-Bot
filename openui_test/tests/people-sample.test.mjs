@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, it } from "node:test";
 import { ENDPOINT_ID, PAGE_SIZE, buildSearch, normalizePeople, peopleSample } from "../people-sample.mjs";
 
 const SITE = "https://site.example";
-const TOKEN = "treg_secret_token_value_123";
+const TOKEN = "treg_secret_token_value_123"; // gitleaks:allow (fake token for tests)
 const MIGRATION = readFileSync(new URL("../migrations/0001_people_sample_usage.sql", import.meta.url), "utf8");
 
 /** Minimal D1 API (prepare/bind/first/all/run) over node:sqlite. */
@@ -92,7 +92,7 @@ function request(body, { path = "/api/people-sample", method = "POST", origin = 
   });
 }
 
-const KEY = "7d4b1e9c-2f3a-4b5c-8d6e-0f1a2b3c4d5e";
+const KEY = "7d4b1e9c-2f3a-4b5c-8d6e-0f1a2b3c4d5e"; // gitleaks:allow (fake idempotency key)
 const CRITERIA = { job_title: ["VP Sales"], seniority: ["vp"], country: ["in"], industry: ["Software"] };
 
 let db;
