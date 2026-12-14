@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 import { ArrowRight, Bot, Cable, MessagesSquare, RefreshCw, ShieldCheck, Users, Workflow } from "lucide-react";
 
 import { PersonalAgent, TryA2A, TryA2U, TryMCP, type Persona } from "@/components/tools/agent-live";
+import { McpConnections } from "@/components/tools/mcp-connections";
 import { LoadState, ToolPage, useApi, useAsk } from "@/components/tools/shared";
 
 /** Agent connections (GET /api/admin/agent-queries): the three ways in, side by side, and what agents ask. */
@@ -199,6 +200,9 @@ export function AgentConnectionsPage() {
         </div>
       }
     >
+      {/* ---------------------------------------------------------- outbound: external MCP servers */}
+      <McpConnections />
+
       {/* ---------------------------------------------------------- the three channels */}
       <section className="ac-lanes" aria-label="Connection types">
         {CHANNELS.map((c) => (

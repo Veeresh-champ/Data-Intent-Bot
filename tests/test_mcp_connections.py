@@ -1,0 +1,172 @@
+"""External MCP connections (backend/mcp_connections.py) against a real local MCP server.
+
+A small FastMCP server (official SDK) runs on 127.0.0.1 in a background
+thread, so initialize, tools/list and tools/call go over real Streamable HTTP.
+"""
+
+import socket
+import threading
+import time
+
+import pytest
+
+from backend import mcp_connections
+from backend.auth import users
+from tests.authkit import create_user, sessions
+
+ADMIN = {"username": "mcpadmin", "password": "admin-password-123"}
+TOKEN = "local-test-bearer-token-0123456789"  # gitleaks:allow (fake token for a local test server)
+
+
+def _free_port():
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+@pytest.fixture(scope="module")
+def server():
+    import uvicorn
+    from mcp.server.fastmcp import FastMCP
+    from starlette.responses import JSONResponse
+
+    mcp = FastMCP("test-tools", stateless_http=True)
+
+    @mcp.tool()
+    def add(a: int, b: int) -> int:
+        """Add two whole numbers."""
+        return a + b
+
+    @mcp.tool()
+    def fail() -> str:
+        """Always fails."""
+        raise ValueError("deliberate failure")
+
+    inner = mcp.streamable_http_app()
+
+    async def app(scope, receive, send):
+        if scope["type"] == "http":
+            headers = dict(scope.get("headers") or [])
+            if headers.get(b"authorization") != f"Bearer {TOKEN}".encode():
+                await JSONResponse({"error": "unauthorized"}, status_code=401)(scope, receive, send)
+                return
+        await inner(scope, receive, send)
+
+    port = _free_port()
+    config = uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning", lifespan="on")
+    instance = uvicorn.Server(config)
+    thread = threading.Thread(target=instance.run, daemon=True)
+    thread.start()
+    for _ in range(100):
+        if instance.started:
+            break
+        time.sleep(0.05)
+    yield f"http://127.0.0.1:{port}/mcp"
+    instance.should_exit = True
+    thread.join(timeout=5)
+
+
+@pytest.fixture()
+def admin_client(app_client, user):
+    users.delete_many({"username": ADMIN["username"]})
+    create_user(ADMIN["username"], ADMIN["password"], "MCP Admin", role="admin")
+    assert app_client.post("/api/auth/login", json=ADMIN).status_code == 200
+    mcp_connections.connections.delete_many({})
+    mcp_connections.calls.delete_many({})
+    yield app_client
+    mcp_connections.connections.delete_many({})
+    mcp_connections.calls.delete_many({})
+    users.delete_many({"username": ADMIN["username"]})
+    sessions.delete_many({"username": ADMIN["username"]})
+
+
+def _add(client, url, token=TOKEN):
+    auth = {"type": "bearer", "secret": token} if token else {"type": "none"}
+    return client.post("/api/mcp/connections", json={"name": "Local tools", "url": url, "auth": auth})
+
+
+def test_add_discovers_tools_over_real_streamable_http(admin_client, server):
+    created = _add(admin_client, server)
+    assert created.status_code == 201, created.text
+    body = created.json()
+    assert body["state"] == "connected" and body["last_ok_at"]
+    assert body["server"]["name"] == "test-tools"
+    assert {t["name"] for t in body["tools"]} == {"add", "fail"}
+    add = next(t for t in body["tools"] if t["name"] == "add")
+    assert add["input_schema"]["properties"]["a"]["type"] == "integer"
+    assert all(t["allowed"] is False for t in body["tools"])  # nothing runs until allowed
+    assert body["auth"] == {"type": "bearer", "header": None, "secret_set": True}
+    assert TOKEN not in created.text
+    stored = mcp_connections.connections.find_one({})
+    assert TOKEN not in str(stored)  # encrypted at rest
+
+
+def test_wrong_token_is_reported_not_shown_as_connected(admin_client, server):
+    body = _add(admin_client, server, token="wrong-token-value-xxxxxxxx").json()
+    assert body["state"] == "error" and body["last_ok_at"] is None
+    assert body["last_error"]
+
+
+def test_tool_call_needs_permission_and_valid_arguments(admin_client, server):
+    connection = _add(admin_client, server).json()
+    cid = connection["id"]
+    refused = admin_client.post(f"/api/mcp/connections/{cid}/tools/add/call", json={"arguments": {"a": 1, "b": 2}})
+    assert refused.status_code == 403
+    assert admin_client.patch(f"/api/mcp/connections/{cid}", json={"allowed_tools": ["add", "fail"]}).status_code == 200
+
+    bad = admin_client.post(f"/api/mcp/connections/{cid}/tools/add/call", json={"arguments": {"a": "one"}})
+    assert bad.status_code == 422 and bad.json()["detail"]["code"] == "invalid_arguments"
+
+    ok = admin_client.post(f"/api/mcp/connections/{cid}/tools/add/call", json={"arguments": {"a": 2, "b": 987654}})
+    assert ok.status_code == 200, ok.text
+    result = ok.json()
+    assert result["ok"] is True and len(result["trace_id"]) == 32
+    assert result["content"][0]["text"] == "987656"
+
+    failed = admin_client.post(f"/api/mcp/connections/{cid}/tools/fail/call", json={"arguments": {}}).json()
+    assert failed["ok"] is False
+
+    logs = admin_client.get(f"/api/mcp/connections/{cid}/logs").json()["logs"]
+    assert [entry["tool"] for entry in logs] == ["fail", "add"]
+    assert logs[1]["argument_keys"] == ["a", "b"] and "987654" not in str(logs)  # values are not logged
+
+    unknown = admin_client.post(f"/api/mcp/connections/{cid}/tools/nope/call", json={"arguments": {}})
+    assert unknown.status_code == 404
+
+
+def test_disable_test_and_delete(admin_client, server):
+    cid = _add(admin_client, server).json()["id"]
+    admin_client.patch(f"/api/mcp/connections/{cid}", json={"allowed_tools": ["add"], "enabled": False})
+    assert admin_client.get("/api/mcp/connections").json()["connections"][0]["state"] == "disabled"
+    assert admin_client.post(f"/api/mcp/connections/{cid}/tools/add/call",
+                             json={"arguments": {"a": 1, "b": 1}}).status_code == 409
+    admin_client.patch(f"/api/mcp/connections/{cid}", json={"enabled": True})
+    assert admin_client.post(f"/api/mcp/connections/{cid}/test").json()["state"] == "connected"
+    assert admin_client.delete(f"/api/mcp/connections/{cid}").json() == {"deleted": True}
+    assert mcp_connections.connections.count_documents({}) == 0
+
+
+def test_unreachable_server_trips_the_breaker(admin_client):
+    url = f"http://127.0.0.1:{_free_port()}/mcp"
+    body = _add(admin_client, url, token=None).json()
+    assert body["state"] == "error"
+    cid = body["id"]
+    mcp_connections.connections.update_one({"_id": cid}, {"$set": {"failures": 2}})
+    admin_client.post(f"/api/mcp/connections/{cid}/test")
+    assert admin_client.get("/api/mcp/connections").json()["connections"][0]["state"] == "paused"
+
+
+def test_production_refuses_private_addresses(monkeypatch):
+    monkeypatch.setattr(mcp_connections, "_app_env", lambda: "production")
+    monkeypatch.delenv("MCP_ALLOW_PRIVATE_HOSTS", raising=False)
+    assert mcp_connections._private_allowed() is False
+    for url in ("http://example.com/mcp", "https://127.0.0.1/mcp", "https://localhost/mcp",
+                "https://user:pw@example.com/mcp", "ftp://example.com"):
+        with pytest.raises(Exception) as caught:
+            mcp_connections.check_url(url)
+        assert caught.value.status_code == 400, url
+
+
+def test_only_admins_manage_connections(logged_in):
+    assert logged_in.get("/api/mcp/connections").status_code == 403
+    assert logged_in.post("/api/mcp/connections", json={"name": "x", "url": "https://example.com/mcp"}).status_code == 403
