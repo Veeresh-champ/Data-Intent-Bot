@@ -809,6 +809,117 @@ def seasonality_view(name, docs, columns, metric):
 # ---------------------------------------------------------------- entry point
 
 
+# ---------------------------------------------------------------- models (regression, clustering)
+
+CLUSTER_SAMPLE = 3000
+
+
+def regression_view(name, docs, columns, metric):
+    """Least-squares line: which other measure best predicts the main measure, and how well."""
+
+    numeric = [c for c in _by_role(columns, "numeric") if c != metric][:10]
+    if not metric or not numeric:
+        return None
+    best = None
+    for x_col in numeric:
+        pairs = [(x, y) for d in docs for x, y in [(_as_number(d.get(x_col)), _as_number(d.get(metric)))]
+                 if x is not None and y is not None]
+        if len(pairs) < 20:
+            continue
+        xs, ys = [p[0] for p in pairs], [p[1] for p in pairs]
+        if statistics.pstdev(xs) == 0 or statistics.pstdev(ys) == 0:
+            continue
+        r = pearson(xs, ys)
+        if r is None or abs(r) >= 0.999:
+            continue
+        if best is None or abs(r) > abs(best[0]):
+            best = (r, x_col, pairs)
+    if not best:
+        return None
+    r, x_col, pairs = best
+    xs, ys = [p[0] for p in pairs], [p[1] for p in pairs]
+    mx, my = statistics.fmean(xs), statistics.fmean(ys)
+    slope = sum((x - mx) * (y - my) for x, y in pairs) / sum((x - mx) ** 2 for x in xs)
+    intercept = my - slope * mx
+    residuals = [y - (intercept + slope * x) for x, y in pairs]
+    r2 = 1 - sum(e * e for e in residuals) / sum((y - my) ** 2 for y in ys)
+    mae = statistics.fmean(abs(e) for e in residuals)
+    quality = "explains most of" if r2 >= 0.6 else "explains part of" if r2 >= 0.25 else "explains little of"
+    sample = pairs[:: max(1, len(pairs) // 300)][:300]
+    return _view(
+        "regression", "model", f"{_pretty(x_col)} {quality} {_pretty(metric).lower()} (R² = {r2:.2f})",
+        f"A straight-line model on {len(pairs):,} records: each extra 1 of {_pretty(x_col).lower()} goes with "
+        f"{_short(slope)} {'more' if slope >= 0 else 'less'} {_pretty(metric).lower()} on average "
+        f"(typical error {_short(mae)}).",
+        [{"label": "R²", "value": f"{r2:.2f}"}, {"label": "Slope", "value": _short(slope)},
+         {"label": "Intercept", "value": _short(intercept)}, {"label": "Typical error (MAE)", "value": _short(mae)},
+         {"label": "Records", "value": f"{len(pairs):,}"}],
+        "A measure that predicts the main measure can be used to estimate it where it is missing, or to "
+        "spot records far above or below what is expected.",
+        f"Look at records far from the line: they {'out' if slope >= 0 else 'under'}perform what "
+        f"{_pretty(x_col).lower()} alone would suggest." if r2 >= 0.25 else
+        "Do not estimate from this measure alone; the line misses too much.",
+        "ordinary least squares, one predictor; the predictor with the strongest correlation is chosen",
+        "A straight line only; other factors are ignored, and the model shows association, not cause.",
+        [x_col, metric], 0.3 + r2 * 0.3,
+        {"type": "scatter", "x": x_col, "y": metric, "points": [{"x": x, "y": y} for x, y in sample],
+         "fit": {"slope": slope, "intercept": intercept}},
+        ask=f"How does {_pretty(x_col).lower()} relate to {_pretty(metric).lower()} in {name}?",
+    )
+
+
+def cluster_view(name, docs, columns):
+    """k-means on the standardised measures: natural groups of similar records."""
+
+    from backend.analytics import _kmeans
+
+    numeric = _by_role(columns, "numeric")[:5]
+    if len(numeric) < 2:
+        return None
+    rows = [[_as_number(d.get(c)) for c in numeric] for d in docs]
+    rows = [r for r in rows if all(v is not None for v in r)]
+    if len(rows) < 30:
+        return None
+    rows = rows[:: max(1, len(rows) // CLUSTER_SAMPLE)][:CLUSTER_SAMPLE]
+    cols = list(zip(*rows))
+    means = [statistics.fmean(c) for c in cols]
+    sds = [statistics.pstdev(c) or 1 for c in cols]
+    vectors = [[(v - m) / s for v, m, s in zip(r, means, sds)] for r in rows]
+    k = 3 if len(rows) >= 90 else 2
+    labels, centroids = _kmeans(vectors, k)
+    groups = []
+    for c in range(k):
+        members = [r for r, l in zip(rows, labels) if l == c]
+        if not members:
+            continue
+        z = centroids[c]
+        top = max(range(len(numeric)), key=lambda i: abs(z[i]))
+        trait = f"{'high' if z[top] > 0 else 'low'} {_pretty(numeric[top]).lower()}"
+        averages = {numeric[i]: statistics.fmean(m[i] for m in members) for i in range(len(numeric))}
+        groups.append({"size": len(members), "trait": trait, "averages": averages})
+    groups.sort(key=lambda g: -g["size"])
+    for i, g in enumerate(groups, 1):
+        g["label"] = f"Group {i}: {g['trait']}"
+    total = sum(g["size"] for g in groups)
+    lead = groups[0]
+    return _view(
+        "clusters", "model", f"{len(groups)} natural groups of records",
+        f"Grouping the {total:,} records by {', '.join(_pretty(c).lower() for c in numeric)} gives "
+        f"{len(groups)} groups; the largest ({_pct(lead['size'] / total)}) is marked by {lead['trait']}.",
+        [{"label": g["label"], "value": f"{g['size']:,} ({_pct(g['size'] / total)})"} for g in groups]
+        + [{"label": f"{groups[0]['label'].split(':')[0]} avg {_pretty(c).lower()}", "value": _short(v)}
+           for c, v in list(lead["averages"].items())[:2]],
+        "Groups found from the numbers themselves can become segments for targeting, pricing or follow-up.",
+        "Name each group, then compare its records with the others before using it as a segment.",
+        f"k-means (k = {k}) on standardised measures, k-means++ seeding, fixed seed"
+        + (f"; computed on {len(rows):,} sampled records" if len(rows) < total else ""),
+        "Only records with every listed measure are grouped; k is fixed, not tuned.",
+        numeric, 0.35,
+        {"type": "bars", "rows": [{"label": g["label"], "value": g["size"]} for g in groups]},
+        ask=f"What kinds of records are in {name}, grouped by {' and '.join(_pretty(c).lower() for c in numeric[:2])}?",
+    )
+
+
 def build(name, docs, columns, metric=None, label=None):
     """Every view this dataset supports, most informative first within each kind."""
 
@@ -828,6 +939,8 @@ def build(name, docs, columns, metric=None, label=None):
         lambda: seasonality_view(name, docs, columns, metric),
         lambda: association_view(name, docs, columns),
         lambda: relationship_view(name, docs, columns),
+        lambda: regression_view(name, docs, columns, metric),
+        lambda: cluster_view(name, docs, columns),
         lambda: variability_view(name, docs, columns),
         lambda: uniqueness_view(name, docs, columns),
         lambda: measure_ranges_view(name, docs, columns),

@@ -242,3 +242,4 @@
 .xp-src__table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
 .xp-src__table th, .xp-src__table td { padding: 5px 8px; border-bottom: 1px solid var(--qc-line); text-align: left; white-space: nowrap; max-width: 240px; overflow: hidden; text-overflow: ellipsis; }
 .xp-src__table th { position: sticky; top: 0; background: var(--qc-panel-raised, var(--qc-panel)); font-weight: 650; color: var(--qc-ink-2); }
+.mc-fit { stroke: var(--qc-accent); stroke-width: 2; stroke-dasharray: 6 4; opacity: 0.9; }

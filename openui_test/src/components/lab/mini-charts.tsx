@@ -25,7 +25,7 @@ export type MiniChart =
   | { type: "trend"; rows: Row[]; forecast?: Row[] | null; highlight?: string }
   | { type: "heatmap"; rows: string[]; cols: string[]; cells: number[][]; x?: string; y?: string }
   | { type: "pareto"; rows: (Row & { cumulative: number })[]; threshold?: number }
-  | { type: "scatter"; x: string; y: string; points: { x: number; y: number }[] };
+  | { type: "scatter"; x: string; y: string; points: { x: number; y: number }[]; fit?: { slope: number; intercept: number } | null };
 
 const formatOf = (format?: string): AnyFormat => (format === "percent" ? "percent" : format === "currency" ? "currency" : "number");
 
@@ -330,6 +330,12 @@ function Scatter({ chart, visible }: { chart: Extract<MiniChart, { type: "scatte
         <text x={P.l - 5} y={P.t + 8} textAnchor="end" className="mc-tick">{fmt(y1, "number")}</text>
         <text x={P.l - 5} y={H - P.b} textAnchor="end" className="mc-tick">{fmt(y0, "number")}</text>
         <text x={(P.l + W) / 2} y={H - 6} textAnchor="middle" className="mc-tick">{chart.x} →</text>
+        {chart.fit && (() => {
+          // Fitted line, clipped to the plotted y range.
+          const clamp = (v: number) => Math.min(y1, Math.max(y0, v));
+          const fy = (x: number) => clamp(chart.fit!.intercept + chart.fit!.slope * x);
+          return <line x1={sx(x0)} y1={sy(fy(x0))} x2={sx(x1)} y2={sy(fy(x1))} className="mc-fit" />;
+        })()}
         {chart.points.map((p, i) => (
           <circle key={i} cx={sx(p.x)} cy={sy(p.y)} r={tip === i ? 6 : 3.6} className={`mc-dot ${visible ? "is-in" : ""}`}
                   style={{ transitionDelay: `${Math.min(i * 4, 900)}ms` }} onPointerEnter={() => setTip(i)} />

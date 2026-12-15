@@ -6,6 +6,8 @@ Pure unit tests: the mapping is passed in, so no database is needed.
 import json
 import random
 
+import pytest
+
 from backend import auto_insights, chart_explain, project_lab
 
 PARTS = {"question", "chart", "how_to_read", "finding", "numbers", "columns", "records", "scope", "method",
@@ -109,3 +111,22 @@ def test_insights_carry_explanations_and_mapping_state():
     for ins in result["insights"]:
         assert PARTS <= set(ins["explanation"])
         assert ins["studio"]["observation"] == ins["finding"]
+
+
+def test_regression_and_clusters_are_computed_from_the_records():
+    from backend import data_views
+
+    rng = random.Random(5)
+    docs = []
+    for _ in range(200):
+        emp = rng.randint(10, 5000)
+        docs.append({"employees": emp, "revenue": emp * 1200 + rng.gauss(0, 300000), "rating": rng.uniform(1, 5)})
+    cols = auto_insights.profile_columns(docs)
+    views = {v["kind"]: v for v in data_views.build("t", docs, cols, "revenue")}
+    reg = views["regression"]
+    numbers = {n["label"]: n["value"] for n in reg["numbers"]}
+    assert reg["columns"] == ["employees", "revenue"] and float(numbers["R²"]) > 0.9
+    assert reg["chart"]["fit"]["slope"] == pytest.approx(1200, rel=0.1)
+    clusters = views["clusters"]
+    assert sum(r["value"] for r in clusters["chart"]["rows"]) == 200
+    assert clusters["category"] == "model"
