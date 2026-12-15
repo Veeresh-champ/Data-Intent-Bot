@@ -302,3 +302,31 @@ def test_summary_for_datacards():
         assert sm.summary("dc_summary") == {"version": 2, "status": "confirmed", "needs_review": 0, "columns": 2}
     finally:
         sm.mappings.delete_many({"name": "dc_summary"})
+
+
+# --------------------------------------------------
+# Datacard extras (Phase 4): KPIs, relationships, related datasets
+# --------------------------------------------------
+
+def test_card_extras_kpis_and_related_datasets(owner_client):
+    assert owner_client.post("/api/catalog/upload", files=_file(), data={"name": "accounts_demo"}).status_code in (200, 201)
+    csv = "company_id,Company Name,Market,Annual Revenue\nX1,Alpha Ltd,India,10\nX2,Beta Inc,India,20\n" \
+          "X3,Gamma GmbH,Germany,30\nX4,Delta SA,France,40\nX5,Epsilon BV,Netherlands,50\nX6,Zeta Oy,Finland,60\n"
+    copy = owner_client.post("/api/catalog/upload", data={"name": "accounts_copy"},
+                             files={"file": ("Accounts2.csv", io.BytesIO(csv.encode()), "text/csv")})
+    assert copy.status_code in (200, 201), copy.text
+    card = owner_client.get("/api/catalog/accounts_demo/card")
+    assert card.status_code == 200, card.text
+    body = card.json()
+    kpis = {k["id"]: k for k in body["kpis"]}
+    assert kpis["records"]["value"] == 5
+    assert kpis["measure_total"]["value"] == 1500000 + 8200000 + 300000 + 2500000 + 640000
+    assert kpis["company_name"]["value"] == 5
+    related = {r["dataset"]: r for r in body["related"]}
+    assert "accounts_copy" in related
+    link = related["accounts_copy"]["links"][0]
+    assert related["accounts_copy"]["strength"] == "strong" and link["shared_values"] == 5
+    # Another user cannot read the card of a private dataset.
+    owner_client.post("/api/auth/logout")
+    _login(owner_client, OTHER)
+    assert owner_client.get("/api/catalog/accounts_demo/card").status_code in (403, 404)

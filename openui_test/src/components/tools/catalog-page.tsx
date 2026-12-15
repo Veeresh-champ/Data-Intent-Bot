@@ -28,6 +28,7 @@ import {
 import { DatasetUpload, QualityPanel } from "@/components/dataset-upload";
 import { FileViewer } from "@/components/file-viewer";
 import { CompareView, ImportHistory, ImportHistoryTitle } from "@/components/tools/data-file-panel";
+import { DatacardExtras } from "@/components/tools/datacard-extras";
 import { LoadState, ToolPage, useApi, useAsk } from "@/components/tools/shared";
 import { authFetch, errorMessage } from "@/lib/api";
 import { useCan } from "@/lib/session";
@@ -208,7 +209,7 @@ function DatasetCard({
 }) {
   const ask = useAsk();
   const can = useCan();
-  const [open, setOpen] = useState<"" | "fields" | "quality" | "tags" | "compare" | "history">("");
+  const [open, setOpen] = useState<"" | "fields" | "quality" | "tags" | "compare" | "history" | "extras">("");
   const uploaded = dataset.source === "upload";
   const manages = isAdmin || Boolean(collection?.can_manage);
   // Mirrors the server: the original file is for its managers and for roles that may export data.
@@ -280,6 +281,7 @@ function DatasetCard({
       {open === "quality" && dataset.quality && <QualityPanel quality={dataset.quality} />}
       {open === "compare" && <CompareView name={dataset.name} canDownload={canDownload} />}
       {open === "history" && <ImportHistory dataset={dataset.name} onRetried={onChanged} />}
+      {open === "extras" && <DatacardExtras name={dataset.name} onAsk={ask} />}
       {open === "fields" && collection && (
         <ul className="qc-catalog__fields">
           {collection.fields.map((field) => (
@@ -303,6 +305,10 @@ function DatasetCard({
           {currentProject && <option value="">Unassigned</option>}
           {projects.map((p) => <option key={p.id} value={p.id}>{p.id === currentProject ? `In ${p.name}` : p.name}</option>)}
         </select>}
+        <button type="button" className="qc-ghost-button" aria-expanded={open === "extras"}
+                onClick={() => setOpen(open === "extras" ? "" : "extras")}>
+          Related &amp; KPIs
+        </button>
         {collection && (
           <button type="button" className="qc-ghost-button" onClick={() => setOpen(open === "fields" ? "" : "fields")}>
             {collection.fields.length} fields

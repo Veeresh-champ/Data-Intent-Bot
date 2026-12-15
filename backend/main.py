@@ -19,7 +19,7 @@ from backend.config import production_problems, settings
 from backend.db import ping, project_scope
 from backend.guardrails import GuardrailViolation, check_question
 from backend import dashboard, insights, project_lab
-from backend import ai_briefing, auto_insights, mcp_connections, monitors, semantic_mapping, suggestions, web_research, zoom_meetings
+from backend import ai_briefing, auto_insights, datacard_extras, mcp_connections, monitors, semantic_mapping, suggestions, web_research, zoom_meetings
 from backend.langchain_agent import run_langchain_agent
 from backend.jev_router import route_question
 from backend.observability import logger, metrics_snapshot
@@ -67,6 +67,7 @@ app.include_router(agent_playground.router)
 app.include_router(monitors.router)
 app.include_router(suggestions.router)
 app.include_router(semantic_mapping.router)
+app.include_router(datacard_extras.router)
 app.include_router(zoom_meetings.router)
 app.include_router(mcp_connections.router)
 

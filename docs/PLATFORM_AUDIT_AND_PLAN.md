@@ -101,9 +101,9 @@ Not found: broken endpoints in the existing test suite (the suite passed before 
 | Last updated | **Done on this branch** (version + import date on the card) |
 | Mapping state | **Done on this branch** (confirmed vX / N to review) |
 | Completeness | Existing (quality panel) |
-| Relationships, related datasets, KPIs on the card | Not done |
+| Relationships, related datasets, KPIs on the card | **Done**: "Related & KPIs" on each card (`GET /api/catalog/{name}/card`, `backend/datacard_extras.py`): records, main-measure total/average from column meanings, distinct companies/countries/technologies; candidate keys and repeated companies; related datasets the user may read, with the count of actually shared company/website/id values (strong) or shared dimensions (weak) |
 | Preview, search, filter, export, provenance, history, compare | Existing (file view, catalog search, export by permission, import history, compare) |
-| Drill-down, change chart type from the card | Not done |
+| Drill-down, change chart type from the card | Partly done: "Drill down" on each KPI and "Compare" on each related dataset open a question in chat. Changing chart type from the card: not done |
 
 ### Phase 5: provenance
 
@@ -247,5 +247,4 @@ See "Test results". Not done: Docker build, an end-to-end browser run (no local 
 1. Phase 6 leftovers: per-chart row-level provenance, advanced analysis (regression, clustering, scenarios), by-eye check of the new panels.
 2. Phase 1: check the new hero and prompt box by eye in a signed-in session.
 4. Phase 10B: OAuth 2.1 for external MCP servers.
-5. Phase 4: relationships, related datasets and KPIs on cards; drill-down.
 6. Live checks: Zoom (needs the app credentials), Treg (needs the token), a Docker build, a browser end-to-end run.
