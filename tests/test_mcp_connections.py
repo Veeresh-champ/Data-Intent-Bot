@@ -170,3 +170,65 @@ def test_production_refuses_private_addresses(monkeypatch):
 def test_only_admins_manage_connections(logged_in):
     assert logged_in.get("/api/mcp/connections").status_code == 403
     assert logged_in.post("/api/mcp/connections", json={"name": "x", "url": "https://example.com/mcp"}).status_code == 403
+
+
+# ---------------------------------------------------------------- Phase 10C: chat uses allowed tools
+
+
+def _admin_user():
+    return {"username": ADMIN["username"], "role": "admin"}
+
+
+def test_chat_lane_calls_only_allowed_tools(admin_client, server, monkeypatch):
+    import asyncio
+
+    from backend import mcp_orchestrator
+
+    monkeypatch.setattr(mcp_orchestrator.permissions, "has", lambda user, perm: True)
+    _add(admin_client, server)
+    listed = admin_client.get("/api/mcp/connections").json()
+    conn = (listed.get("connections") or listed)[0]
+    cid = conn["id"]
+    question = "Use the fail tool from Local tools"
+
+    # Not allowed yet: the lane does not run at all.
+    assert asyncio.run(mcp_orchestrator.run(question, _admin_user())) is None
+    # Ordinary questions never reach an external server.
+    assert asyncio.run(mcp_orchestrator.run("How many companies use AWS?", _admin_user())) is None
+
+    admin_client.patch(f"/api/mcp/connections/{cid}", json={"allowed_tools": ["fail"]})
+    result = asyncio.run(mcp_orchestrator.run(question, _admin_user()))
+    assert result["tool"] == "fail" and result["ok"] is False and result["trust"] == "external"
+    assert result["max_calls"] == 1
+    assert mcp_connections.calls.count_documents({"connection_id": cid, "tool": "fail"}) == 1
+
+
+def test_chat_lane_needs_a_model_for_required_arguments(admin_client, server, monkeypatch):
+    import asyncio
+    import dataclasses
+
+    from backend import mcp_orchestrator
+    from backend.config import settings
+
+    monkeypatch.setattr(mcp_orchestrator.permissions, "has", lambda user, perm: True)
+    monkeypatch.setattr("backend.config.settings", dataclasses.replace(settings, openrouter_api_key=""))
+    _add(admin_client, server)
+    listed = admin_client.get("/api/mcp/connections").json()
+    cid = (listed.get("connections") or listed)[0]["id"]
+    admin_client.patch(f"/api/mcp/connections/{cid}", json={"allowed_tools": ["add"]})
+    result = asyncio.run(mcp_orchestrator.run("add 2 and 3 with Local tools", _admin_user()))
+    assert result["ok"] is False and result["tool"] is None and "a, b" in result["error"]
+
+    # With a model, its JSON choice is validated and run once.
+    monkeypatch.setattr("backend.config.settings", dataclasses.replace(settings, openrouter_api_key="x"))
+    monkeypatch.setattr("backend.personal_agent.llm",
+                        lambda messages, max_tokens=0: {"content": '{"tool": "add", "arguments": {"a": 2, "b": 3}}'})
+    result = asyncio.run(mcp_orchestrator.run("add 2 and 3 with Local tools", _admin_user()))
+    assert result["ok"] is True and result["answer"].strip() == "5"
+
+
+def test_users_without_permission_never_use_external_tools(monkeypatch):
+    from backend import mcp_orchestrator
+
+    monkeypatch.setattr(mcp_orchestrator.permissions, "has", lambda user, perm: False)
+    assert mcp_orchestrator.available({"username": "viewer"}) == []

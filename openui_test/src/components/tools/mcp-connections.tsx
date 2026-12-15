@@ -260,7 +260,7 @@ export function McpConnections() {
           <h3><Plug size={15} aria-hidden="true" /> External MCP servers</h3>
           <p className="qc-muted">
             Servers this platform connects to as an MCP client (Streamable HTTP). A connection shows as connected only after
-            a real initialize and tools/list. Tools run only once allowed; arguments are checked against each tool&apos;s schema.
+            a real initialize and tools/list. Tools run only once allowed; arguments are checked against each tool&apos;s schema. Allowed tools can also be used from chat: name the server or the tool in a question (one call per question; the output is shown as external).
           </p>
         </div>
         <button type="button" className="qc-primary-button" onClick={() => setAdding(!adding)}><Plus size={14} /> Add connection</button>

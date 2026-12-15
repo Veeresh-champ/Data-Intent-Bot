@@ -390,6 +390,33 @@ class ChatRun:
                     yield event
                 return
 
+        # A question that names a connected MCP server or one of its allowed
+        # tools is answered by that tool (backend/mcp_orchestrator.py).
+        try:
+            from backend import mcp_orchestrator
+
+            external = await mcp_orchestrator.run(question, self.user)
+        except Exception:  # noqa: BLE001 - never block the normal flow
+            logger.warning("external MCP lane failed", exc_info=True)
+            external = None
+        if external:
+            self.trace.route = "external_mcp"
+            card = {k: v for k, v in external.items() if k != "answer"}
+            for event in self.tool_events("external_mcp_tool", {"question": question}, card):
+                yield event
+            yield self.text_start()
+            if external.get("ok"):
+                title = f"Answer from {external['server']} · {external['tool']}"
+                yield self.text(fallback_message_ui(
+                    title, "External MCP server output, shown as returned. It is not checked against your data.",
+                    "info", body=external["answer"]))
+            else:
+                yield self.text(fallback_message_ui(
+                    f"{external['server']}: tool not run" if not external.get("tool") else f"{external['server']} · {external['tool']} failed",
+                    external.get("error") or "The external tool could not be used.", "warning"))
+            yield self.text_end()
+            return
+
         route, route_info = await self.route(question)
         try:
             schema = await asyncio.to_thread(get_schema)

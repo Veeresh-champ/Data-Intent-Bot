@@ -177,9 +177,9 @@ Not verified: a live LLM answer to "Show companies using AWS" on real data. That
 | B. MCP client: add, configure, auth, initialize, tools/list, discovery, schema validation, tools/call, results, test, health, disconnect; secrets never in browser | **Done on this branch** (`backend/mcp_connections.py`) |
 | B. Transport choice | Partly done: Streamable HTTP only. stdio would start programs on the API server, so it is refused on purpose |
 | B. OAuth 2.1 | **Not done**: bearer token or API-key header only |
-| C. Orchestration: intent → tools → arguments → permissions → execute → grounded answer | Existing for the app's own tools (planner + lane planner + validator). **External MCP tools are not yet chosen by the chat agent**: they run from the admin panel only |
+| C. Orchestration: intent → tools → arguments → permissions → execute → grounded answer | **Done**: `backend/mcp_orchestrator.py`. A chat question that names a connected server or an allowed tool is matched deterministically; the model fills arguments only when the tool needs them (validated against the schema); the answer is the tool's own output, labelled external |
 | C. Limits, timeouts, retries, circuit breaker, trace ids, audit, per-tool permissions | Done for external MCP calls |
-| C. Cancellation, safe parallel calls, loop prevention for external tools | Not done (no autonomous loop exists yet that could run away) |
+| C. Cancellation, safe parallel calls, loop prevention for external tools | **Done**: one call per question, overall timeout, cancelled with the chat request; tool output is never fed back to a planner, so it cannot trigger more calls |
 | C. Multi-user isolation | Existing (projects and datasets). External MCP connections are org-wide and admin-only |
 | A2A kept | Kept, unchanged |
 | D. UI: servers, type, status, auth status, tools, last success, last error, history, response time; add/test/refresh/enable/disable/disconnect/logs/test tools | **Done** (Agent connections → External MCP servers) |
@@ -246,7 +246,6 @@ See "Test results". Not done: Docker build, an end-to-end browser run (no local 
 
 1. Phase 6 leftovers: per-chart row-level provenance, advanced analysis (regression, clustering, scenarios), by-eye check of the new panels.
 2. Phase 1: AI Search Hero and a custom prompt box, checked by eye in a signed-in session.
-3. Phase 10C: let the chat agent call *allowed* external MCP tools, with limits, cancellation and loop caps.
 4. Phase 10B: OAuth 2.1 for external MCP servers.
 5. Phase 4: relationships, related datasets and KPIs on cards; drill-down.
 6. Live checks: Zoom (needs the app credentials), Treg (needs the token), a Docker build, a browser end-to-end run.
