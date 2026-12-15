@@ -201,14 +201,17 @@
 @media (prefers-reduced-motion: reduce) { .iw * { transition: none !important; } }
 
 /* ---------- Meetings dialog (components/zoom-meetings.tsx) ---------- */
+/* Meetings opens as its own full page: a solid background (nothing behind it shows through). */
 .zm-backdrop {
-  position: fixed; inset: 0; z-index: 1100; display: grid; place-items: center; padding: 16px;
-  background: color-mix(in srgb, #000 55%, transparent);
+  position: fixed; inset: 0; z-index: 1100; display: flex; justify-content: center; align-items: flex-start;
+  padding: clamp(16px, 6vh, 64px) 16px 32px; overflow: auto;
+  background: var(--qc-bg, #faf7f0);
 }
 .zm {
-  display: grid; gap: 14px; width: min(720px, 100%); max-height: calc(100dvh - 32px); overflow: auto; padding: 20px;
-  border: 1px solid var(--qc-line-strong); border-radius: 16px; background: var(--qc-panel-solid); box-shadow: var(--qc-shadow);
-  color: var(--qc-ink);
+  display: grid; gap: 14px; width: min(760px, 100%); padding: 24px;
+  border: 1px solid var(--qc-line-strong, rgba(0, 0, 0, 0.12)); border-radius: 16px;
+  background: var(--qc-panel-solid, var(--qc-bg, #fff)); box-shadow: var(--qc-shadow, none);
+  color: var(--qc-ink, #1b1712);
 }
 .zm__head { display: flex; align-items: center; justify-content: space-between; }
 .zm__head h2 { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 17px; }
