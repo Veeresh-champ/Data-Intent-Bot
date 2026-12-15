@@ -29,8 +29,25 @@
     "BACKEND_URL": "https://intentbot-api.onrender.com",
     "AUTH_URL": "https://intentbot-auth.onrender.com",
     // Where the /ingest analytics relay forwards events (PostHog US cloud; not a secret).
-    "POSTHOG_HOST": "https://us.i.posthog.com"
+    "POSTHOG_HOST": "https://us.i.posthog.com",
+    // People sample ceilings (optional; these are the defaults).
+    "TREG_MAX_COST_USD": "0.25",
+    "PEOPLE_SAMPLE_PER_10_MIN": "5",
+    "PEOPLE_SAMPLE_PER_DAY": "30"
   },
+  // Five-person people sample (people-sample.mjs, docs/PEOPLE_SAMPLE.md).
+  // Off until the owner creates the usage database and pastes its id here:
+  //   npx wrangler d1 create people-sample-usage
+  // The Worker refuses the feature (503) while this binding is missing.
+  // TREG_API_TOKEN is a secret: `npx wrangler secret put TREG_API_TOKEN`, never a var (TREG_TOKEN is still read).
+  // "d1_databases": [
+  //   {
+  //     "binding": "PEOPLE_USAGE_DB",
+  //     "database_name": "people-sample-usage",
+  //     "database_id": "<id from wrangler d1 create>",
+  //     "migrations_dir": "migrations"
+  //   }
+  // ],
   "observability": {
     "enabled": true
   }

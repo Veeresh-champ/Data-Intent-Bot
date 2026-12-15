@@ -11,7 +11,8 @@
     "typecheck": "tsc --noEmit",
     "openui:assets": "node scripts/generate-openui-assets.mjs",
     "openui:validate": "node scripts/validate-openui.mjs",
-    "test": "npm run typecheck && npm run lint",
+    "test": "npm run typecheck && npm run lint && npm run test:unit",
+    "test:unit": "node --experimental-strip-types --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test \"tests/*.test.mjs\"",
     "cf:build": "opennextjs-cloudflare build && node scripts/copy-prebuilt-pages.mjs",
     "cf:preview": "npm run cf:build && opennextjs-cloudflare preview",
     "cf:deploy": "npm run cf:build && opennextjs-cloudflare deploy"

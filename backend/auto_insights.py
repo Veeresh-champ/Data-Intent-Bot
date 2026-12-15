@@ -641,7 +641,10 @@ def load(collection, max_rows=MAX_ROWS):
     return list(coll.find({}, {"_id": 0}).limit(max_rows)), total, False
 
 
-def analyze(collection, docs=None, max_rows=MAX_ROWS, descriptive=True):
+_LOAD = object()
+
+
+def analyze(collection, docs=None, max_rows=MAX_ROWS, descriptive=True, mapping=_LOAD):
     """All insights for one dataset, ranked. ``docs`` can be passed for tests.
 
     ``descriptive`` adds the data_views cards (new chart types). The API only
@@ -656,9 +659,14 @@ def analyze(collection, docs=None, max_rows=MAX_ROWS, descriptive=True):
     if not docs:
         return {"dataset": collection, "rows_analyzed": 0, "total_rows": total, "sampled": False,
                 "columns": {}, "insights": [], "note": "The dataset is empty."}
-    columns = profile_columns(docs)
+    from backend import chart_explain
+
+    if mapping is _LOAD:
+        mapping = chart_explain.mapping_for(collection)
+    # Confirmed column meanings decide roles and the main measure (Phase 2/6).
+    columns = chart_explain.apply_mapping(profile_columns(docs), mapping)
     label = _label_column(columns)
-    metric = _metric(columns)
+    metric = chart_explain.metric_of(columns, mapping, _metric(columns))
     found = []
     for builder in (
         lambda: quality_insights(collection, docs, columns),
@@ -682,9 +690,12 @@ def analyze(collection, docs=None, max_rows=MAX_ROWS, descriptive=True):
             if ins["confidence"] == "high":
                 ins["confidence"] = "medium"
     found.sort(key=lambda i: -i["priority"])
+    version = chart_explain.dataset_version(collection) if mapping is not None else None
     for rank, ins in enumerate(found, 1):
         ins["rank"] = rank
         ins["id"] = f"{collection}:{ins['kind']}:{rank}"
+    found = [chart_explain.explain(ins, docs, mapping, total=total, sampled=sampled, version=version,
+                                   dataset=collection) for ins in found]
     return {
         "dataset": collection,
         "rows_analyzed": len(docs),
@@ -692,6 +703,8 @@ def analyze(collection, docs=None, max_rows=MAX_ROWS, descriptive=True):
         "sampled": sampled,
         "metric": metric,
         "columns": {c: {"role": i["role"], "missing": i["missing"]} for c, i in columns.items()},
+        "mapping": ({"version": mapping.get("mapping_version"), "status": mapping.get("status")}
+                    if mapping else None),
         "insights": found,
         "trust": "verified",
         "note": "Computed directly from the dataset's records; each insight lists its columns and method.",

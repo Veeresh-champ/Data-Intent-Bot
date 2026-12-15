@@ -1,11 +1,13 @@
 // Cloudflare Worker entry: the OpenNext site, plus pre-built pages served
-// straight from static assets, plus a cron job that keeps the Render services
+// straight from static assets, the treg people sample (people-sample.mjs),
+// plus a cron job that keeps the Render services
 // awake. Render's free plan sleeps after ~15 minutes
 // without traffic and then takes 30-60 s to start, which shows as
 // "Waking up the server..." in the UI. The cron in wrangler.jsonc calls this
 // every 10 minutes so the first visitor never waits.
 import handler from "./.open-next/worker.js";
 import { analyticsProxy } from "./analytics-proxy.mjs";
+import { peopleSample } from "./people-sample.mjs";
 import { securityHeaders } from "./security-headers.mjs";
 
 export { DOQueueHandler, DOShardedTagCache, BucketCachePurge } from "./.open-next/worker.js";
@@ -147,6 +149,18 @@ const worker = {
       clientIp: request.headers.get("cf-connecting-ip"),
     });
     if (analytics) return analytics;
+    // Five-person people sample through treg (people-sample.mjs). Handled here,
+    // in the Worker, so the treg token never leaves Cloudflare.
+    try {
+      const sample = await peopleSample(request, env);
+      if (sample) return sample;
+    } catch (error) {
+      console.log(`people sample failed: ${error?.name ?? "error"}`);
+      return Response.json(
+        { ok: false, error: { code: "unavailable", message: "People samples are unavailable right now." } },
+        { status: 500 },
+      );
+    }
     const api = await apiProxy(request, env);
     if (api) return api;
     const page = await prebuiltPage(request, env);

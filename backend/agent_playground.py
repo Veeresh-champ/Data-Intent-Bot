@@ -30,7 +30,8 @@ from backend.db import ping
 
 router = APIRouter(prefix="/api/agent/playground", tags=["agent-to-agent"])
 
-TOOLS = {"list_datasets", "ask_data", "find_opportunities", "profile_options", "match_profile"}
+TOOLS = {"list_datasets", "ask_data", "find_opportunities", "profile_options", "match_profile",
+         "inspect_dataset", "get_insights", "get_analytics", "get_data_provenance"}
 
 
 def _forward(request: Request):

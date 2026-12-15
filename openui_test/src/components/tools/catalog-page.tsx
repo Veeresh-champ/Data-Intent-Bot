@@ -28,6 +28,7 @@ import {
 import { DatasetUpload, QualityPanel } from "@/components/dataset-upload";
 import { FileViewer } from "@/components/file-viewer";
 import { CompareView, ImportHistory, ImportHistoryTitle } from "@/components/tools/data-file-panel";
+import { DatacardExtras } from "@/components/tools/datacard-extras";
 import { LoadState, ToolPage, useApi, useAsk } from "@/components/tools/shared";
 import { authFetch, errorMessage } from "@/lib/api";
 import { useCan } from "@/lib/session";
@@ -208,7 +209,7 @@ function DatasetCard({
 }) {
   const ask = useAsk();
   const can = useCan();
-  const [open, setOpen] = useState<"" | "fields" | "quality" | "tags" | "compare" | "history">("");
+  const [open, setOpen] = useState<"" | "fields" | "quality" | "tags" | "compare" | "history" | "extras">("");
   const uploaded = dataset.source === "upload";
   const manages = isAdmin || Boolean(collection?.can_manage);
   // Mirrors the server: the original file is for its managers and for roles that may export data.
@@ -240,6 +241,19 @@ function DatasetCard({
             <Clock size={11} /> Temporary{dataset.expires_at ? ` · until ${new Date(dataset.expires_at).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}` : ""}
           </span>
         )}
+        {dataset.version != null && (
+          <span className="qc-tag" title={dataset.updated_at ? `Imported ${new Date(dataset.updated_at).toLocaleString()}` : undefined}>
+            v{dataset.version}{dataset.updated_at ? ` · updated ${new Date(dataset.updated_at).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })}` : ""}
+          </span>
+        )}
+        {dataset.mapping && (
+          <span className="qc-tag qc-mapping-state" data-state={dataset.mapping.status === "confirmed" && !dataset.mapping.needs_review ? "confirmed" : "review"}
+                title="Meaning of each column (semantic mapping). Confirmed meanings guide how questions are answered.">
+            {dataset.mapping.status === "confirmed"
+              ? `Meanings confirmed · v${dataset.mapping.version}`
+              : `Meanings suggested · ${dataset.mapping.needs_review ? `${dataset.mapping.needs_review} to review` : "not confirmed"}`}
+          </span>
+        )}
         {score != null && (
           <button type="button" className="qc-tag" onClick={() => setOpen(open === "quality" ? "" : "quality")} aria-expanded={open === "quality"}>
             <span className="qc-quality" data-level={score >= 80 ? "good" : score >= 60 ? "warning" : "critical"}>Quality {score}</span>
@@ -267,6 +281,7 @@ function DatasetCard({
       {open === "quality" && dataset.quality && <QualityPanel quality={dataset.quality} />}
       {open === "compare" && <CompareView name={dataset.name} canDownload={canDownload} />}
       {open === "history" && <ImportHistory dataset={dataset.name} onRetried={onChanged} />}
+      {open === "extras" && <DatacardExtras name={dataset.name} onAsk={ask} />}
       {open === "fields" && collection && (
         <ul className="qc-catalog__fields">
           {collection.fields.map((field) => (
@@ -290,6 +305,10 @@ function DatasetCard({
           {currentProject && <option value="">Unassigned</option>}
           {projects.map((p) => <option key={p.id} value={p.id}>{p.id === currentProject ? `In ${p.name}` : p.name}</option>)}
         </select>}
+        <button type="button" className="qc-ghost-button" aria-expanded={open === "extras"}
+                onClick={() => setOpen(open === "extras" ? "" : "extras")}>
+          Related &amp; KPIs
+        </button>
         {collection && (
           <button type="button" className="qc-ghost-button" onClick={() => setOpen(open === "fields" ? "" : "fields")}>
             {collection.fields.length} fields

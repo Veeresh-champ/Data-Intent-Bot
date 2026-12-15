@@ -46,6 +46,19 @@ services:
         sync: false
       - key: GRAPHITI_ENABLED
         value: "false"
+      # Optional: Zoom meeting creation (backend/zoom_meetings.py). Leave unset to
+      # show the "not configured" state. Redirect URI = <frontend>/api/integrations/zoom/callback
+      - key: ZOOM_CLIENT_ID
+        sync: false
+      - key: ZOOM_CLIENT_SECRET
+        sync: false
+      - key: ZOOM_REDIRECT_URI
+        sync: false
+      - key: ZOOM_TOKEN_KEY
+        sync: false
+      # Encrypts tokens of external MCP servers (defaults to one derived from AUTH_INTERNAL_SECRET)
+      - key: MCP_SECRET_KEY
+        sync: false
 
   - type: web
     name: intentbot-auth

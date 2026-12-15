@@ -1,9 +1,12 @@
 "use client";
 
+import { useState } from "react";
 import { defineArtifactRenderer, useNav } from "@openuidev/react-ui";
-import { BadgeCheck, Database, FileSpreadsheet, ShieldCheck, Table2, TriangleAlert, Wand2 } from "lucide-react";
+import { BadgeCheck, ChevronDown, Database, FileSpreadsheet, ShieldCheck, Table2, TriangleAlert, UserRoundSearch, Wand2 } from "lucide-react";
 
 import { TOOL_ROUTES } from "@/components/app-sidebar";
+import { PeopleSampleSheet } from "@/components/people-sample-sheet";
+import { downloadRowsCsv, FollowUpSuggestions, KpiStatCards, ResultsTable, type FollowUp, type KpiCard } from "@/components/query-results";
 import { describeQuery } from "@/lib/query-describe";
 import { mongoToExplorerFilters, queryFilter, useExplorerLink } from "@/lib/explorer-link";
 
@@ -32,6 +35,8 @@ type QueryResult = {
   error?: string;
   field_fixes?: Record<string, string>;
   provenance?: Provenance;
+  kpis?: KpiCard[];
+  follow_ups?: FollowUp[];
 };
 
 type ProvenanceDataset = {
@@ -44,6 +49,22 @@ type ProvenanceDataset = {
   imported_by?: string | null;
   imported_at?: string | null;
   rows?: number | null;
+  row_kind?: string | null;
+  mapping?: { mapping_version: number; status: string } | null;
+  original_columns?: Record<string, string>;
+};
+
+type SourceRows = {
+  available: boolean;
+  reason?: string;
+  filename?: string | null;
+  sheet?: string | null;
+  row_word?: string;
+  matching_records?: number;
+  rows?: number[];
+  shown?: number;
+  exact?: boolean;
+  scope?: string;
 };
 
 type Provenance = {
@@ -54,7 +75,37 @@ type Provenance = {
   filters: unknown[];
   calculation: string;
   note: string;
+  explanation?: string;
+  source_rows?: SourceRows;
+  query_id?: string;
+  rows_returned?: number | null;
 };
+
+/** Real file rows behind the result, or the reason they cannot be listed (never invented). */
+function SourceRowsPanel({ rows }: { rows: SourceRows }) {
+  if (!rows.available) {
+    return <p className="qi-columns"><span>Source rows</span><em className="qi-muted">{rows.reason}</em></p>;
+  }
+  const word = rows.row_word ?? "row";
+  const list = rows.rows ?? [];
+  return (
+    <div className="pv-rows">
+      <p className="qi-columns">
+        <span>Source rows</span>
+        <em className="qi-muted">
+          {(rows.matching_records ?? 0).toLocaleString()} {rows.scope}
+          {rows.sheet ? ` · worksheet ${rows.sheet}` : ""}
+          {list.length < (rows.matching_records ?? 0) ? ` · first ${list.length} shown` : ""}
+        </em>
+      </p>
+      {list.length > 0 && (
+        <div className="pv-rows__list" aria-label={`${word} numbers in the original file`}>
+          {list.map((n) => <span key={n} title={`${word} ${n} of ${rows.filename ?? "the file"}`}>{word} {n}</span>)}
+        </div>
+      )}
+    </div>
+  );
+}
 
 /** Where an internal answer's numbers came from: dataset, version, file, columns, filters. */
 function ProvenancePanel({ data }: { data: Provenance }) {
@@ -82,7 +133,25 @@ function ProvenancePanel({ data }: { data: Provenance }) {
           </li>
         ))}
       </ul>
+      {data.explanation && <p className="qi-prov__calc"><strong>Where this came from:</strong> {data.explanation}</p>}
       {data.calculation && <p className="qi-prov__calc"><strong>Calculation:</strong> {data.calculation}</p>}
+      {data.columns.length > 0 && (
+        <p className="qi-columns">
+          <span>Columns</span>
+          {data.columns.map((c) => {
+            const original = data.datasets[0]?.original_columns?.[c];
+            return <code key={c} title={original ? `Column "${original}" in the file` : undefined}>{original ? `${original} → ${c}` : c}</code>;
+          })}
+        </p>
+      )}
+      {data.datasets[0]?.mapping && (
+        <p className="qi-columns">
+          <span>Field meanings</span>
+          <em className="qi-muted">mapping v{data.datasets[0].mapping.mapping_version} · {data.datasets[0].mapping.status === "confirmed" ? "confirmed by a person" : "suggested, not yet confirmed"}</em>
+        </p>
+      )}
+      {data.source_rows && <SourceRowsPanel rows={data.source_rows} />}
+      {data.query_id && <p className="qi-columns"><span>Query ID</span><code>{data.query_id}</code></p>}
       <p className="qi-columns">
         <span>Filters</span>
         {data.filters.length ? data.filters.map((f, i) => <code key={i}>{JSON.stringify(f)}</code>) : <em className="qi-muted">none (all records)</em>}
@@ -159,6 +228,39 @@ function OpenInExplorer({ args }: { args: QueryArgs }) {
   );
 }
 
+/**
+ * The result workspace under the query chip: KPI cards, next-step
+ * suggestions, the results table (folded until opened) and the five-person
+ * people sample. Only shown for a successful query with rows.
+ */
+function ResultWorkspace({ args, result }: { args: QueryArgs; result: QueryResult }) {
+  const [tableOpen, setTableOpen] = useState(false);
+  const [sampleOpen, setSampleOpen] = useState(false);
+  const rows = result.preview ?? [];
+  const filename = `${args.collection ?? "results"}.csv`;
+  const source = result.provenance?.datasets?.[0]?.label ?? args.collection;
+  return (
+    <div className="qr-workspace">
+      <KpiStatCards cards={result.kpis ?? []} />
+      <FollowUpSuggestions items={result.follow_ups ?? []} onExport={rows.length ? () => downloadRowsCsv(rows, filename) : undefined} />
+      <div className="qr-workspace__actions">
+        <button type="button" className="qr-action" aria-expanded={tableOpen} onClick={() => setTableOpen((open) => !open)}>
+          <Table2 size={14} aria-hidden="true" />
+          {tableOpen ? "Hide results table" : `Results table (${rows.length.toLocaleString()} row${rows.length === 1 ? "" : "s"})`}
+          <ChevronDown size={14} aria-hidden="true" className="qr-action__chevron" data-open={tableOpen} />
+        </button>
+        <button type="button" className="qr-action" onClick={() => setSampleOpen(true)}>
+          <UserRoundSearch size={14} aria-hidden="true" /> Five-person sample
+        </button>
+      </div>
+      {tableOpen && (
+        <ResultsTable rows={rows} totalRows={result.rows_returned} truncated={result.truncated} filename={filename} />
+      )}
+      {sampleOpen && <PeopleSampleSheet query={args} source={source} onClose={() => setSampleOpen(false)} />}
+    </div>
+  );
+}
+
 export const queryInspectorRenderer = defineArtifactRenderer<QueryProps>({
   type: "qc_mongodb_query",
   toolName: "query_mongodb",
@@ -177,7 +279,7 @@ export const queryInspectorRenderer = defineArtifactRenderer<QueryProps>({
   },
   preview: ({ args, result, streaming }, controls) => {
     const failed = result && result.ok === false;
-    return (
+    const chip = (
       <button type="button" className={`qi-chip ${failed ? "qi-chip--error" : ""}`} onClick={controls.toggle}>
         {failed ? <TriangleAlert size={15} /> : <Database size={15} />}
         <span className="qi-chip__title">
@@ -197,6 +299,13 @@ export const queryInspectorRenderer = defineArtifactRenderer<QueryProps>({
           <ShieldCheck size={13} /> read-only
         </span>
       </button>
+    );
+    if (streaming || !result?.ok || !(result.preview?.length || result.kpis?.length)) return chip;
+    return (
+      <div className="qr-result">
+        {chip}
+        <ResultWorkspace args={args} result={result} />
+      </div>
     );
   },
   actual: ({ args, result }) => (

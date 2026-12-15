@@ -66,8 +66,16 @@ def scan(collection, limit=None):
     return list(cursor.limit(limit or SCAN_LIMIT))
 
 
+ROLE_KEYS = ("name", "country", "geography", "industry", "size", "finance", "growth", "capability", "rating",
+             "reviews", "payment", "deployment", "date", "contract_date")
+
+
 def field_roles(collection, docs=None):
-    """{role: [field, ...]} for one collection, best field first."""
+    """{role: [field, ...]} for one collection, best field first.
+
+    A mapping a person confirmed (``backend/semantic_mapping.py``) wins over
+    the name rules below, so every module reads the same field meanings.
+    """
 
     docs = docs if docs is not None else scan(collection)
     values = {}
@@ -77,9 +85,17 @@ def field_roles(collection, docs=None):
                 continue
             values.setdefault(field, []).append(value)
 
-    roles = {key: [] for key in ("name", "country", "geography", "industry", "size", "finance", "growth",
-                                 "capability", "rating", "reviews", "payment", "deployment", "date",
-                                 "contract_date")}
+    from backend import semantic_mapping  # local: semantic_mapping imports profiling lazily too
+
+    confirmed = semantic_mapping.confirmed(collection)
+    if confirmed:
+        mapped = semantic_mapping.roles_from_mapping(confirmed, {f: len(v) for f, v in values.items()})
+        roles = {key: [f for f in mapped.get(key, []) if f in values] for key in ROLE_KEYS}
+        # Payment has no semantic meaning of its own: keep the name rule for it.
+        roles["payment"] = [f for f in values if _PAYMENT.search(f) and all(isinstance(v, str) for v in values[f])]
+        return roles
+
+    roles = {key: [] for key in ROLE_KEYS}
     fields = list(values)
     numeric_twins = {f[:-4] for f in fields if f.endswith("_num")}
     flag_twins = {f[:-5] for f in fields if f.endswith("_flag")}

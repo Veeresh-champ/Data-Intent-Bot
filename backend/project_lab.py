@@ -327,6 +327,7 @@ def dataset_lab(collection):
     by_field = cats[0] if cats else None
     outcome_by = next((c for c in cats if c != ds.country_field), by_field)
     measure = _measure(ds)
+    analytics, more_analytics = analytics_views(collection, ds.docs, more=True)
     keys = sorted({k for d in ds.docs for k in d})
     filled = sum(1 for d in ds.docs for k in keys if d.get(k) not in (None, ""))
     kpis = [
@@ -341,7 +342,8 @@ def dataset_lab(collection):
     ]
     return {
         "available": True,
-        "analytics": analytics_views(collection, ds.docs),
+        "analytics": analytics,
+        "more_analytics": more_analytics,
         "name": collection,
         "label": ds.label,
         "kpis": kpis,
@@ -354,19 +356,42 @@ def dataset_lab(collection):
     }
 
 
-def analytics_views(collection, docs):
+_LOAD = object()
+
+
+def analytics_views(collection, docs, mapping=_LOAD, more=False, total=None, sampled=False):
     """Ten-plus analytics for any dataset (backend.data_views), chosen for variety.
 
     The lab shows these as animated tiles under the KPIs, so a freshly
     uploaded file always opens on a full page, whatever its columns.
+
+    Column roles and the main measure follow the dataset's confirmed semantic
+    mapping (``backend.chart_explain``), and every tile carries the same
+    twelve-part explanation. With ``more`` it returns ``(picked, extra)``:
+    ``extra`` holds the other charts the data supports ("More visualizations").
     """
 
-    from backend import auto_insights, data_views
+    from backend import auto_insights, chart_explain, data_views
 
     if not docs:
-        return []
-    columns = auto_insights.profile_columns(docs)
-    views = data_views.build(collection, docs, columns, auto_insights._metric(columns),
-                             auto_insights._label_column(columns))
+        return ([], []) if more else []
+    if mapping is _LOAD:
+        mapping = chart_explain.mapping_for(collection)
+    version = chart_explain.dataset_version(collection) if mapping is not None else None
+    columns = chart_explain.apply_mapping(auto_insights.profile_columns(docs), mapping)
+    metric = chart_explain.metric_of(columns, mapping, auto_insights._metric(columns))
+    views = data_views.build(collection, docs, columns, metric, auto_insights._label_column(columns))
     views.sort(key=lambda v: -v["impact"])
-    return [{**view, "id": f"{view['kind']}-{index}"} for index, view in enumerate(data_views.pick(views))]
+    picked = data_views.pick(views)
+
+    def finish(items, prefix):
+        return [chart_explain.explain({**view, "id": f"{prefix}{view['kind']}-{index}"}, docs, mapping,
+                                      total=total, sampled=sampled, version=version, dataset=collection)
+                for index, view in enumerate(items)]
+
+    chosen = finish(picked, "")
+    if not more:
+        return chosen
+    taken = {id(v) for v in picked}
+    extra = [v for v in views if id(v) not in taken and v.get("chart")][:12]
+    return chosen, finish(extra, "more-")

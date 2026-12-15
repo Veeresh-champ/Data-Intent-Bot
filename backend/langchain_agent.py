@@ -141,7 +141,16 @@ def get_schema_context():
         default=str,
     )
 
-    return schema, dataset_overview(schema) + "\n\nFields per collection:\n" + schema_text
+    context = dataset_overview(schema) + "\n\nFields per collection:\n" + schema_text
+    try:
+        from backend.semantic_mapping import planner_notes
+
+        notes = planner_notes(list(schema))
+    except Exception:  # noqa: BLE001 - meanings are a hint; the planner works without them
+        notes = ""
+    if notes:
+        context += "\n\n" + notes
+    return schema, context
 
 
 def dataset_overview(schema):

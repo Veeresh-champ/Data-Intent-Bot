@@ -21,6 +21,7 @@ import {
 } from "lucide-react";
 
 import { AiBriefing } from "@/components/lab/ai-briefing";
+import { ExplainPanel, type ChartExplanation, type Studio } from "@/components/lab/explain-panel";
 import { ChordView } from "@/components/lab/connections";
 import {
   CorrelationWeb,
@@ -48,9 +49,9 @@ import {
   type TopAccount,
   type WaffleRow,
 } from "@/components/lab/project";
-import { MiniChartView, type MiniChart } from "@/components/lab/mini-charts";
+import { SwitchableChart, type MiniChart } from "@/components/lab/mini-charts";
 import { CountUp, series, useReveal, type Kpi } from "@/components/lab/shared";
-import { AskButton, LoadState, ToolPage, useApi } from "@/components/tools/shared";
+import { AskButton, LoadState, ToolPage, useApi, useAsk } from "@/components/tools/shared";
 import { useUsableProject } from "@/lib/project";
 import { useLocalStorage } from "@/lib/use-browser";
 
@@ -90,11 +91,14 @@ type Analytic = {
   columns: string[];
   chart: MiniChart | null;
   ask: string | null;
+  explanation?: ChartExplanation;
+  studio?: Studio;
 };
 
 type DatasetLabData = {
   available: boolean;
   analytics?: Analytic[];
+  more_analytics?: Analytic[];
   reason?: string;
   name: string;
   label: string;
@@ -318,7 +322,7 @@ function AllDatasetsLab() {
   );
 }
 
-function AnalyticTile({ item, index }: { item: Analytic; index: number }) {
+function AnalyticTile({ item, index, onAsk, project }: { item: Analytic; index: number; onAsk: (q: string) => void; project?: string }) {
   const wide = item.chart?.type === "trend" || item.chart?.type === "heatmap" || item.chart?.type === "pareto";
   return (
     <LabTile id={`a-${item.id}`} wide={wide} icon={<span className="lab-num">{index + 1}</span>} title={item.title}
@@ -326,11 +330,12 @@ function AnalyticTile({ item, index }: { item: Analytic; index: number }) {
       {(visible) => (
         <>
           <span className="lab-kind">{item.category}</span>
-          {item.chart && <MiniChartView chart={item.chart} visible={visible} />}
+          {item.chart && <SwitchableChart chart={item.chart} visible={visible} />}
           <dl className="lab-facts">
             {item.numbers.map((n, i) => <div key={`${n.label}-${i}`}><dt>{n.label}</dt><dd>{n.value}</dd></div>)}
           </dl>
           <p className="lab-next"><Target size={13} /> {item.recommendation}</p>
+          <ExplainPanel explanation={item.explanation} onAsk={onAsk} project={project} />
         </>
       )}
     </LabTile>
@@ -341,8 +346,11 @@ function DatasetLab({ projectId, collection }: { projectId: string; collection: 
   const { data, error, loading, reload } = useApi<DatasetLabData>(
     `/api/analytics/dataset-lab?project=${encodeURIComponent(projectId)}&collection=${encodeURIComponent(collection)}`,
   );
+  const ask = useAsk();
+  const [showMore, setShowMore] = useState(false);
   if (!data) return <LoadState loading={loading} error={error} onRetry={reload} />;
   if (!data.available) return <p className="qc-muted">{data.reason}</p>;
+  const more = data.more_analytics ?? [];
   const views = [data.sunburst, data.outcome, data.correlations, data.ridges, data.spiral, data.swarm].filter(Boolean).length;
   const analytics = data.analytics ?? [];
   return (
@@ -355,9 +363,21 @@ function DatasetLab({ projectId, collection }: { projectId: string; collection: 
         <>
           <h2 className="lab-section"><Sparkles size={15} /> {analytics.length} analytics, each a different kind</h2>
           <div className="lab-grid">
-            {analytics.map((item, i) => <AnalyticTile key={item.id} item={item} index={i} />)}
+            {analytics.map((item, i) => <AnalyticTile key={item.id} item={item} index={i} onAsk={ask} project={projectId || undefined} />)}
           </div>
         </>
+      )}
+      {more.length > 0 && (
+        <div className="lab-more">
+          <button type="button" className="qc-ghost-button" aria-expanded={showMore} onClick={() => setShowMore((v) => !v)}>
+            <Layers size={13} /> {showMore ? "Hide more visualizations" : `More visualizations (${more.length})`}
+          </button>
+          {showMore && (
+            <div className="lab-grid">
+              {more.map((item, i) => <AnalyticTile key={item.id} item={item} index={analytics.length + i} onAsk={ask} project={projectId || undefined} />)}
+            </div>
+          )}
+        </div>
       )}
       {views > 0 && <h2 className="lab-section"><Orbit size={15} /> Signature views</h2>}
       {views === 0 && analytics.length === 0 && <p className="qc-muted">This dataset has no fields these views can use yet.</p>}

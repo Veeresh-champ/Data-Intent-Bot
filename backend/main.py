@@ -19,7 +19,7 @@ from backend.config import production_problems, settings
 from backend.db import ping, project_scope
 from backend.guardrails import GuardrailViolation, check_question
 from backend import dashboard, insights, project_lab
-from backend import ai_briefing, auto_insights, monitors, suggestions, web_research
+from backend import ai_briefing, auto_insights, datacard_extras, mcp_connections, mcp_oauth, monitors, semantic_mapping, suggestions, web_research, zoom_meetings
 from backend.langchain_agent import run_langchain_agent
 from backend.jev_router import route_question
 from backend.observability import logger, metrics_snapshot
@@ -66,6 +66,11 @@ app.include_router(a2a.router)
 app.include_router(agent_playground.router)
 app.include_router(monitors.router)
 app.include_router(suggestions.router)
+app.include_router(semantic_mapping.router)
+app.include_router(datacard_extras.router)
+app.include_router(mcp_oauth.router)
+app.include_router(zoom_meetings.router)
+app.include_router(mcp_connections.router)
 
 executor = ThreadPoolExecutor(max_workers=4)
 
@@ -88,6 +93,9 @@ def startup():
         projects.ensure_indexes()
         agent_api.ensure_indexes()
         monitors.ensure_indexes()
+        zoom_meetings.ensure_indexes()
+        mcp_connections.ensure_indexes()
+        mcp_oauth.ensure_indexes()
         # Demo projects for the bundled sample datasets: off unless asked for,
         # so a fresh deployment starts with an empty library.
         created = projects.bootstrap_defaults() if settings.seed_sample_projects else 0
@@ -370,6 +378,22 @@ async def automatic_insights(collection: str, project: str | None = None, views:
                                                      "message": "This dataset is not available to you."})
     with project_scope(allowed):
         return await asyncio.to_thread(_data_call, auto_insights.analyze, collection, descriptive=views)
+
+
+@app.get("/api/analytics/chart-source")
+async def chart_source(collection: str, columns: str = "", project: str | None = None,
+                       user=Depends(permissions.require("analytics:read"))):
+    """The real records behind one chart (charted columns only, with original file rows)."""
+
+    from backend import chart_explain
+
+    allowed = await asyncio.to_thread(projects.allowed_collections, user, project or None)
+    if collection not in allowed:
+        raise HTTPException(status_code=404, detail={"code": "not_available",
+                                                     "message": "This dataset is not available to you."})
+    cols = [c.strip() for c in columns.split(",") if c.strip()]
+    with project_scope(allowed):
+        return await asyncio.to_thread(_data_call, chart_explain.chart_source, collection, cols)
 
 
 def _briefing_for(collection, view):

@@ -256,7 +256,19 @@ def _dataset_info(name, uploads, meta):
         "quality": upload.get("quality"),
         "temporary": bool(upload.get("temporary")),
         "expires_at": _iso(upload.get("expires_at")) if upload.get("temporary") else None,
+        "version": upload.get("version"),
+        "updated_at": _iso(upload.get("uploaded_at")) if upload.get("uploaded_at") else None,
+        "mapping": _mapping_summary(name) if upload else None,
     }
+
+
+def _mapping_summary(name):
+    try:
+        from backend.semantic_mapping import summary
+
+        return summary(name)
+    except Exception:  # noqa: BLE001 - the card simply shows no mapping state
+        return None
 
 
 def _public(project, user, uploads=None, meta=None, threads=0):

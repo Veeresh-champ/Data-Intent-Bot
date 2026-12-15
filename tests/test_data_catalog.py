@@ -149,3 +149,41 @@ def test_agent_map_includes_uploaded_data(admin_client):
 
     integrations = admin_client.get("/api/admin/integrations").json()
     assert any(c["recommended"] for c in integrations["candidates"])
+
+
+def test_upload_column_mapping_renames_and_skips(admin_client):
+    import json as _json
+
+    mapping = {"region": "sales_region", "zip_code": "", "units_sold": "units"}
+    created = admin_client.post("/api/catalog/upload", files=_file(),
+                                data={"column_map": _json.dumps(mapping)})
+    assert created.status_code == 201, created.text
+    stored = db["regional_sales"].find_one({}, {"_id": 0})
+    assert stored["sales_region"] == "North" and stored["units"] == 10
+    assert "region" not in stored and "zip_code" not in stored and "units_sold" not in stored
+    # Unmapped columns keep their detected names.
+    assert stored["revenue"] == 1500.5
+    # The uploaded file itself is kept unchanged.
+    original = admin_client.get("/api/catalog/regional_sales/original")
+    assert original.status_code == 200 and original.content == CSV
+
+
+@pytest.mark.parametrize("mapping, message", [
+    ({"region": "units_sold"}, "same field"),
+    ({"nope": "x"}, "Unknown column"),
+    ({"region": "Bad Name"}, "not a valid field name"),
+    ({c: "" for c in ("region", "units_sold", "revenue", "zip_code", "active", "order_date")}, "every column"),
+])
+def test_upload_column_mapping_is_validated(admin_client, mapping, message):
+    import json as _json
+
+    response = admin_client.post("/api/catalog/upload", files=_file(), data={"column_map": _json.dumps(mapping)})
+    assert response.status_code == 400, response.text
+    assert response.json()["detail"]["code"] == "bad_mapping"
+    assert message in response.json()["detail"]["message"]
+    assert "regional_sales" not in db.list_collection_names()
+
+
+def test_upload_column_mapping_rejects_malformed_json(admin_client):
+    response = admin_client.post("/api/catalog/upload", files=_file(), data={"column_map": "{not json"})
+    assert response.status_code == 400 and response.json()["detail"]["code"] == "bad_mapping"

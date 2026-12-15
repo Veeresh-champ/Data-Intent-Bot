@@ -22,6 +22,11 @@ export type ProjectDataset = {
   quality?: QualityReport | null;
   temporary?: boolean;
   expires_at?: string | null;
+  /** Import version of an uploaded dataset, and when that version was imported. */
+  version?: number | null;
+  updated_at?: string | null;
+  /** Newest semantic mapping: confirmed by a person, or only suggested. */
+  mapping?: { version: number; status: "confirmed" | "suggested"; needs_review: number; columns: number } | null;
 };
 
 export type QualityIssue = { level: "info" | "warning"; code: string; message: string; columns?: string[] };
