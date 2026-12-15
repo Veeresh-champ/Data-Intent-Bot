@@ -143,6 +143,10 @@ def profile_columns(docs):
     n = len(docs)
     columns = {}
     for name, vals in values.items():
+        # A column with no header ("column_7") holding a few notes ("d", "done")
+        # is not data: charts and insights never group by it.
+        if re.match(r"^column_\d+$", name) or (n >= 50 and len(vals) <= max(3, 0.02 * n)):
+            continue
         if is_pii_field(name):
             columns[name] = {"role": "pii", "missing": n - len(vals)}
             continue
