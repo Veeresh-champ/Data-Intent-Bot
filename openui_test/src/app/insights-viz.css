@@ -234,3 +234,11 @@
   .xp-list > div { grid-template-columns: 1fr; gap: 2px; }
 }
 @media (prefers-reduced-motion: reduce) { .xp-row, .xp-chev { transition: none; } .xp-row { opacity: 1; transform: none; } }
+.xp { grid-template-columns: auto auto 1fr; }
+.xp > :not(.xp-toggle) { grid-column: 1 / -1; }
+.xp-src { display: grid; gap: 6px; font-size: 12px; }
+.xp-src__meta { margin: 0; color: var(--qc-ink-3); }
+.xp-src__scroll { max-height: 280px; overflow: auto; border: 1px solid var(--qc-line); border-radius: 8px; }
+.xp-src__table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.xp-src__table th, .xp-src__table td { padding: 5px 8px; border-bottom: 1px solid var(--qc-line); text-align: left; white-space: nowrap; max-width: 240px; overflow: hidden; text-overflow: ellipsis; }
+.xp-src__table th { position: sticky; top: 0; background: var(--qc-panel-raised, var(--qc-panel)); font-weight: 650; color: var(--qc-ink-2); }

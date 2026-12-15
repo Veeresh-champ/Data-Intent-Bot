@@ -380,6 +380,22 @@ async def automatic_insights(collection: str, project: str | None = None, views:
         return await asyncio.to_thread(_data_call, auto_insights.analyze, collection, descriptive=views)
 
 
+@app.get("/api/analytics/chart-source")
+async def chart_source(collection: str, columns: str = "", project: str | None = None,
+                       user=Depends(permissions.require("analytics:read"))):
+    """The real records behind one chart (charted columns only, with original file rows)."""
+
+    from backend import chart_explain
+
+    allowed = await asyncio.to_thread(projects.allowed_collections, user, project or None)
+    if collection not in allowed:
+        raise HTTPException(status_code=404, detail={"code": "not_available",
+                                                     "message": "This dataset is not available to you."})
+    cols = [c.strip() for c in columns.split(",") if c.strip()]
+    with project_scope(allowed):
+        return await asyncio.to_thread(_data_call, chart_explain.chart_source, collection, cols)
+
+
 def _briefing_for(collection, view):
     """Findings of one page (insights or lab analytics) turned into an AI briefing."""
 

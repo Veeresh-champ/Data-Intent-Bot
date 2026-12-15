@@ -235,3 +235,42 @@ def dataset_version(collection):
         return (doc or {}).get("version")
     except Exception:  # noqa: BLE001
         return None
+
+
+SOURCE_SAMPLE = 20
+
+
+def chart_source(collection, columns):
+    """Real records behind a chart: how many have every charted column, and the first few with their file rows.
+
+    Only the charted columns are returned; personal-data columns are never
+    read. For uploaded datasets each record carries its original file row.
+    """
+
+    from backend import data_catalog
+    from backend.config import settings
+    from backend.db import db, read_db
+    from backend.guardrails import redact_pii
+
+    keys = [c for c in dict.fromkeys(str(c) for c in columns or []) if c and c != "all columns"
+            and not is_pii_field(c) and not c.startswith("$")][:8]
+    filters = {"$and": [{c: {"$nin": [None, ""]}} for c in keys]} if keys else {}
+    coll = read_db[collection]
+    total = coll.estimated_document_count()
+    matching = coll.count_documents(filters, maxTimeMS=settings.mongo_max_time_ms) if keys else total
+    projection = {c: 1 for c in keys} if keys else None
+    docs = list(coll.find(filters, projection, limit=SOURCE_SAMPLE, max_time_ms=settings.mongo_max_time_ms))
+    meta = db["app_datasets"].find_one({"name": collection}, {"filename": 1, "sheet": 1, "row_kind": 1}) or {}
+    refs = data_catalog.source_row_refs(collection, [d["_id"] for d in docs]) if meta else {}
+    rows = []
+    for doc in redact_pii([dict(d) for d in docs]):
+        ref = refs.get(doc.get("_id")) or {}
+        values = {k: v for k, v in doc.items() if k != "_id" and not is_pii_field(k)}
+        rows.append({"file_row": ref.get("row"), "sheet": ref.get("sheet"), "values": values})
+    return {
+        "dataset": collection, "columns": keys, "total_records": total, "matching_records": matching,
+        "left_out": max(0, total - matching), "shown": len(rows), "rows": rows,
+        "filename": meta.get("filename"), "row_kind": meta.get("row_kind") or "row",
+        "note": ("Records with a value in every charted column, as stored. File row numbers point at the "
+                 "uploaded file." if meta else "Built-in collection: there is no source file, so no file rows."),
+    }

@@ -1,7 +1,9 @@
 "use client";
 
 import { useId, useState } from "react";
-import { ArrowRight, BookOpen, ChevronDown, Eye, FileSearch, Lightbulb, MessageSquarePlus } from "lucide-react";
+import { ArrowRight, BookOpen, ChevronDown, Eye, FileSearch, Lightbulb, MessageSquarePlus, Rows3 } from "lucide-react";
+
+import { LoadState, useApi } from "@/components/tools/shared";
 
 /**
  * The same twelve-part explanation for every chart (backend/chart_explain.py),
@@ -40,9 +42,57 @@ function statusClass(status: string) {
   return "xp-meaning";
 }
 
+type ChartSource = {
+  columns: string[]; total_records: number; matching_records: number; left_out: number; shown: number;
+  filename?: string | null; row_kind: string; note: string;
+  rows: { file_row: number | null; sheet: string | null; values: Record<string, unknown> }[];
+};
+
+function cell(value: unknown) {
+  if (value == null) return "";
+  if (typeof value === "object") return JSON.stringify(value);
+  return String(value);
+}
+
+/** The real records behind a chart (GET /api/analytics/chart-source). */
+export function SourceRows({ dataset, columns, project }: { dataset: string; columns: string[]; project?: string }) {
+  const url = `/api/analytics/chart-source?collection=${encodeURIComponent(dataset)}&columns=${encodeURIComponent(columns.join(","))}`
+    + (project ? `&project=${encodeURIComponent(project)}` : "");
+  const { data, error, loading, reload } = useApi<ChartSource>(url);
+  if (!data) return <LoadState loading={loading} error={error} onRetry={reload} />;
+  const cols = data.columns.length ? data.columns : Object.keys(data.rows[0]?.values ?? {});
+  const word = data.row_kind === "line" ? "Line" : data.row_kind === "record" ? "Record" : "Row";
+  return (
+    <div className="xp-src">
+      <p className="xp-src__meta">
+        {data.matching_records.toLocaleString()} of {data.total_records.toLocaleString()} records have a value in every charted column
+        {data.left_out ? ` (${data.left_out.toLocaleString()} left out)` : ""}. Showing the first {data.shown}.
+        {data.filename && <> Source file <code>{data.filename}</code>.</>}
+      </p>
+      <div className="xp-src__scroll">
+        <table className="xp-src__table">
+          <thead>
+            <tr>{data.filename && <th scope="col">{word} in file</th>}{cols.map((c) => <th key={c} scope="col">{c}</th>)}</tr>
+          </thead>
+          <tbody>
+            {data.rows.map((r, i) => (
+              <tr key={i}>
+                {data.filename && <td>{r.file_row ?? "—"}{r.sheet ? ` · ${r.sheet}` : ""}</td>}
+                {cols.map((c) => <td key={c}>{cell(r.values[c])}</td>)}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <p className="xp-src__meta">{data.note}</p>
+    </div>
+  );
+}
+
 /** Collapsible explanation panel with a toggle button. */
-export function ExplainPanel({ explanation, onAsk }: { explanation?: ChartExplanation | null; onAsk?: (q: string) => void }) {
+export function ExplainPanel({ explanation, onAsk, project }: { explanation?: ChartExplanation | null; onAsk?: (q: string) => void; project?: string }) {
   const [open, setOpen] = useState(false);
+  const [rows, setRows] = useState(false);
   const id = useId();
   if (!explanation) return null;
   const e = explanation;
@@ -53,6 +103,14 @@ export function ExplainPanel({ explanation, onAsk }: { explanation?: ChartExplan
         <BookOpen size={13} /> {open ? "Hide explanation" : "Explain this chart"}
         <ChevronDown size={13} className={open ? "xp-chev is-open" : "xp-chev"} />
       </button>
+      {explanation.source?.dataset && (
+        <button type="button" className="qc-ghost-button xp-toggle" aria-expanded={rows} onClick={() => setRows((v) => !v)}>
+          <Rows3 size={13} /> {rows ? "Hide source rows" : "Show source rows"}
+        </button>
+      )}
+      {rows && explanation.source?.dataset && (
+        <SourceRows dataset={explanation.source.dataset} columns={explanation.columns.map((c) => c.column)} project={project} />
+      )}
       {open && (
         <dl id={id} className="xp-list">
           <div><dt>1. Question</dt><dd>{e.question}</dd></div>

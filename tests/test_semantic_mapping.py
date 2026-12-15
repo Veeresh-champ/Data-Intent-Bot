@@ -330,3 +330,18 @@ def test_card_extras_kpis_and_related_datasets(owner_client):
     owner_client.post("/api/auth/logout")
     _login(owner_client, OTHER)
     assert owner_client.get("/api/catalog/accounts_demo/card").status_code in (403, 404)
+
+
+def test_chart_source_rows_point_at_the_file(owner_client):
+    assert owner_client.post("/api/catalog/upload", files=_file(), data={"name": "accounts_demo"}).status_code in (200, 201)
+    got = owner_client.get("/api/analytics/chart-source?collection=accounts_demo&columns=market,annual_revenue,contact_email")
+    assert got.status_code == 200, got.text
+    body = got.json()
+    assert body["columns"] == ["market", "annual_revenue"]  # personal-data columns are dropped
+    assert body["matching_records"] == 5 and body["left_out"] == 0
+    # Header in row 2, a blank row 5: data sits in rows 3, 4, 6, 7, 8 of the workbook.
+    assert sorted(r["file_row"] for r in body["rows"]) == [3, 4, 6, 7, 8]
+    assert set(body["rows"][0]["values"]) <= {"market", "annual_revenue"}
+    owner_client.post("/api/auth/logout")
+    _login(owner_client, OTHER)
+    assert owner_client.get("/api/analytics/chart-source?collection=accounts_demo").status_code == 404

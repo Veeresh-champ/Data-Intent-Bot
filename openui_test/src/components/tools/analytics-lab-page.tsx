@@ -322,7 +322,7 @@ function AllDatasetsLab() {
   );
 }
 
-function AnalyticTile({ item, index, onAsk }: { item: Analytic; index: number; onAsk: (q: string) => void }) {
+function AnalyticTile({ item, index, onAsk, project }: { item: Analytic; index: number; onAsk: (q: string) => void; project?: string }) {
   const wide = item.chart?.type === "trend" || item.chart?.type === "heatmap" || item.chart?.type === "pareto";
   return (
     <LabTile id={`a-${item.id}`} wide={wide} icon={<span className="lab-num">{index + 1}</span>} title={item.title}
@@ -335,7 +335,7 @@ function AnalyticTile({ item, index, onAsk }: { item: Analytic; index: number; o
             {item.numbers.map((n, i) => <div key={`${n.label}-${i}`}><dt>{n.label}</dt><dd>{n.value}</dd></div>)}
           </dl>
           <p className="lab-next"><Target size={13} /> {item.recommendation}</p>
-          <ExplainPanel explanation={item.explanation} onAsk={onAsk} />
+          <ExplainPanel explanation={item.explanation} onAsk={onAsk} project={project} />
         </>
       )}
     </LabTile>
@@ -363,7 +363,7 @@ function DatasetLab({ projectId, collection }: { projectId: string; collection: 
         <>
           <h2 className="lab-section"><Sparkles size={15} /> {analytics.length} analytics, each a different kind</h2>
           <div className="lab-grid">
-            {analytics.map((item, i) => <AnalyticTile key={item.id} item={item} index={i} onAsk={ask} />)}
+            {analytics.map((item, i) => <AnalyticTile key={item.id} item={item} index={i} onAsk={ask} project={projectId || undefined} />)}
           </div>
         </>
       )}
@@ -374,7 +374,7 @@ function DatasetLab({ projectId, collection }: { projectId: string; collection: 
           </button>
           {showMore && (
             <div className="lab-grid">
-              {more.map((item, i) => <AnalyticTile key={item.id} item={item} index={analytics.length + i} onAsk={ask} />)}
+              {more.map((item, i) => <AnalyticTile key={item.id} item={item} index={analytics.length + i} onAsk={ask} project={projectId || undefined} />)}
             </div>
           )}
         </div>
