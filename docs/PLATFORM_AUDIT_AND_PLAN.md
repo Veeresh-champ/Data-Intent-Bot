@@ -103,7 +103,7 @@ Not found: broken endpoints in the existing test suite (the suite passed before 
 | Completeness | Existing (quality panel) |
 | Relationships, related datasets, KPIs on the card | **Done**: "Related & KPIs" on each card (`GET /api/catalog/{name}/card`, `backend/datacard_extras.py`): records, main-measure total/average from column meanings, distinct companies/countries/technologies; candidate keys and repeated companies; related datasets the user may read, with the count of actually shared company/website/id values (strong) or shared dimensions (weak) |
 | Preview, search, filter, export, provenance, history, compare | Existing (file view, catalog search, export by permission, import history, compare) |
-| Drill-down, change chart type from the card | Partly done: "Drill down" on each KPI and "Compare" on each related dataset open a question in chat. Changing chart type from the card: not done |
+| Drill-down, change chart type from the card | **Done**: "Drill down" on each KPI and "Compare" on each related dataset open a question in chat; every Insights card and lab tile whose data fits several shapes has a "View as" switch (bars / columns / donut, Pareto kept where it applies; donut only for small non-negative parts) |
 
 ### Phase 5: provenance
 
@@ -113,7 +113,7 @@ Not found: broken endpoints in the existing test suite (the suite passed before 
 | Real source row references, never invented | Done: the validated leading filter is re-run on the read-only connection, and the stored file row numbers are shown. The panel says so when rows can't be traced (e.g. after `$group`) |
 | Plain-language explanation | Done (`provenance.explanation`) |
 | Panel from chatbot answers | Done (`query-inspector.tsx` SourceRowsPanel) |
-| Panel from charts and insights | Partly done: insights carry their dataset and fields; there is no per-chart provenance button yet |
+| Panel from charts and insights | **Done**: "Show source rows" on every chart (`GET /api/analytics/chart-source`): how many records have every charted column, how many are left out, and the first 20 records with their original file row numbers; personal-data columns never read |
 
 ### Phase 6: insights and analytics redesign
 
@@ -121,7 +121,7 @@ Not found: broken endpoints in the existing test suite (the suite passed before 
 |---|---|
 | Overview: KPIs, trends, top/bottom, geography, quality, findings | Existing (`project-dashboard.tsx`, Insights hub, maps) |
 | Exploration charts | Existing for most (bar, line, area, pie/donut, treemap, heatmap, scatter, histogram, map, Sankey, network in the analytics lab). Box/violin plots, correlation matrix and Pareto were not checked one by one |
-| Advanced: forecasting, clustering, anomalies, statistical tests | Partly existing (`auto_insights.py`: trends, anomalies, outliers; it refuses with too few records). Regression, clustering and scenario analysis: not done |
+| Advanced: forecasting, clustering, anomalies, statistical tests | Existing: trends, anomalies, outliers (`auto_insights.py`). **Added**: regression (least squares on the best predictor of the main measure, R², slope, typical error, fitted line on the scatter) and k-means clusters on standardised measures (`data_views.py`). Scenario analysis: not done |
 | Explanation for every chart (12 points) | **Done**: `backend/chart_explain.explain` adds question, chart, how to read, finding, numbers, columns with meanings, records used/left out, scope, method, caveats, why it matters, action (+ next question, source versions) to every Insights card and lab tile; `explain-panel.tsx` shows it behind "Explain this chart" |
 | Insights Studio (observation → evidence → implication → next question) | **Done**: "Insights Studio" layout on the Insights page (chart + four steps per finding; next question runs only when clicked) |
 | Pick charts from structure and meanings; "More visualizations" | **Done**: confirmed meanings set roles and the main measure (e.g. a confirmed technology column becomes a group-by, a confirmed revenue column the main measure, identifiers/contacts are never charted). The lab has a "More visualizations" toggle with up to 12 further charts the data supports |
@@ -245,6 +245,6 @@ See "Test results". Not done: Docker build, an end-to-end browser run (no local 
 
 ## 6. Still open (in priority order)
 
-1. Phase 6 leftovers: per-chart row-level provenance, advanced analysis (regression, clustering, scenarios), by-eye check of the new panels.
+1. Phase 6 leftovers: scenario analysis; by-eye check of the new panels.
 2. Phase 1: check the new hero and prompt box by eye in a signed-in session.
 6. Live checks: Zoom (needs the app credentials), Treg (needs the token), a Docker build, a browser end-to-end run.

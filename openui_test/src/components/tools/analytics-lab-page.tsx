@@ -49,7 +49,7 @@ import {
   type TopAccount,
   type WaffleRow,
 } from "@/components/lab/project";
-import { MiniChartView, type MiniChart } from "@/components/lab/mini-charts";
+import { SwitchableChart, type MiniChart } from "@/components/lab/mini-charts";
 import { CountUp, series, useReveal, type Kpi } from "@/components/lab/shared";
 import { AskButton, LoadState, ToolPage, useApi, useAsk } from "@/components/tools/shared";
 import { useUsableProject } from "@/lib/project";
@@ -330,7 +330,7 @@ function AnalyticTile({ item, index, onAsk, project }: { item: Analytic; index: 
       {(visible) => (
         <>
           <span className="lab-kind">{item.category}</span>
-          {item.chart && <MiniChartView chart={item.chart} visible={visible} />}
+          {item.chart && <SwitchableChart chart={item.chart} visible={visible} />}
           <dl className="lab-facts">
             {item.numbers.map((n, i) => <div key={`${n.label}-${i}`}><dt>{n.label}</dt><dd>{n.value}</dd></div>)}
           </dl>

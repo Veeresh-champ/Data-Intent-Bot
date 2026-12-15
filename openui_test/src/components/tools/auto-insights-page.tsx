@@ -7,7 +7,7 @@ import {
 
 import { AiBriefing } from "@/components/lab/ai-briefing";
 import { ExplainPanel, StudioSteps, type ChartExplanation, type Studio } from "@/components/lab/explain-panel";
-import { MiniChartView, type MiniChart } from "@/components/lab/mini-charts";
+import { SwitchableChart, type MiniChart } from "@/components/lab/mini-charts";
 import { CountUp, useReveal } from "@/components/lab/shared";
 import { ToolPage, useApi, useAsk } from "@/components/tools/shared";
 import { useLocalStorage } from "@/lib/use-browser";
@@ -74,7 +74,7 @@ function InsightCard({ insight, index, onAsk }: { insight: Insight; index: numbe
       </header>
       <h3>{insight.title}</h3>
       <p>{insight.finding}</p>
-      {insight.chart && <div className="ai-chart"><MiniChartView chart={insight.chart} visible={visible} /></div>}
+      {insight.chart && <div className="ai-chart"><SwitchableChart chart={insight.chart} visible={visible} /></div>}
       <dl className="ai-numbers">
         {insight.numbers.map((n, i) => (
           <div key={`${n.label}-${i}`} style={{ transitionDelay: `${200 + i * 70}ms` }}><dt>{n.label}</dt><dd>{n.value}</dd></div>
@@ -115,7 +115,7 @@ function StudioRow({ insight, onAsk }: { insight: Insight; onAsk: (q: string) =>
         <h3>{insight.title}</h3>
       </header>
       <div className="xp-row__body">
-        {insight.chart && <div className="ai-chart xp-row__chart"><MiniChartView chart={insight.chart} visible={visible} /></div>}
+        {insight.chart && <div className="ai-chart xp-row__chart"><SwitchableChart chart={insight.chart} visible={visible} /></div>}
         <StudioSteps studio={insight.studio} onAsk={onAsk} />
       </div>
       <ExplainPanel explanation={insight.explanation} onAsk={onAsk} />

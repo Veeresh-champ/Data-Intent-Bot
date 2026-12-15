@@ -243,3 +243,6 @@
 .xp-src__table th, .xp-src__table td { padding: 5px 8px; border-bottom: 1px solid var(--qc-line); text-align: left; white-space: nowrap; max-width: 240px; overflow: hidden; text-overflow: ellipsis; }
 .xp-src__table th { position: sticky; top: 0; background: var(--qc-panel-raised, var(--qc-panel)); font-weight: 650; color: var(--qc-ink-2); }
 .mc-fit { stroke: var(--qc-accent); stroke-width: 2; stroke-dasharray: 6 4; opacity: 0.9; }
+.mc-switch { display: inline-flex; justify-self: end; gap: 2px; padding: 2px; border-radius: 8px; border: 1px solid var(--qc-line); }
+.mc-switch button { padding: 2px 8px; border: 0; border-radius: 6px; background: transparent; color: var(--qc-ink-3); font: inherit; font-size: 11px; cursor: pointer; }
+.mc-switch button.is-active { background: color-mix(in srgb, var(--qc-accent) 18%, transparent); color: var(--qc-ink); }

@@ -365,3 +365,45 @@ export function MiniChartView({ chart, visible }: { chart: MiniChart; visible: b
     default: return null;
   }
 }
+
+const SWITCHABLE = ["bars", "columns", "donut"] as const;
+type SwitchType = (typeof SWITCHABLE)[number];
+const SWITCH_LABEL: Record<SwitchType, string> = { bars: "Bars", columns: "Columns", donut: "Donut" };
+
+/** Chart types the same rows can be drawn as (one value per label; donut only for small, non-negative parts). */
+function alternatives(chart: MiniChart): SwitchType[] {
+  if (chart.type !== "bars" && chart.type !== "columns" && chart.type !== "donut" && chart.type !== "pareto") return [];
+  const rows = chart.rows as Row[];
+  if (rows.length < 2) return [];
+  const partOfWhole = rows.length <= 12 && rows.every((r) => r.value >= 0);
+  return SWITCHABLE.filter((t) => t !== "donut" || partOfWhole);
+}
+
+/** A mini chart with a "View as" switch when its data fits more than one chart type. */
+export function SwitchableChart({ chart, visible }: { chart: MiniChart; visible: boolean }) {
+  const options = alternatives(chart);
+  const [as, setAs] = useState<SwitchType | null>(null);
+  const shown: MiniChart = as && as !== chart.type
+    ? (as === "donut" ? { type: "donut", rows: (chart as { rows: Row[] }).rows.map(({ label, value }) => ({ label, value })) }
+      : { type: as, rows: (chart as { rows: Row[] }).rows.map(({ label, value }) => ({ label, value })) })
+    : chart;
+  return (
+    <>
+      {options.length > 1 && (
+        <div className="mc-switch" role="radiogroup" aria-label="View as">
+          {chart.type === "pareto" && (
+            <button type="button" role="radio" aria-checked={!as} className={!as ? "is-active" : ""} onClick={() => setAs(null)}>Pareto</button>
+          )}
+          {options.map((t) => {
+            const active = (as ?? chart.type) === t;
+            return (
+              <button key={t} type="button" role="radio" aria-checked={active} className={active ? "is-active" : ""}
+                      onClick={() => setAs(t === chart.type ? null : t)}>{SWITCH_LABEL[t]}</button>
+            );
+          })}
+        </div>
+      )}
+      <MiniChartView chart={shown} visible={visible} />
+    </>
+  );
+}
