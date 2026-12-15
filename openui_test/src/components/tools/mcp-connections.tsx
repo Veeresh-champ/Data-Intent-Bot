@@ -18,7 +18,7 @@ type Connection = {
   name: string;
   url: string;
   transport: string;
-  auth: { type: string; header: string | null; secret_set: boolean };
+  auth: { type: string; header: string | null; secret_set: boolean; client_id?: string | null; signed_in_at?: string | null; expires_at?: string | null };
   enabled: boolean;
   state: "connected" | "error" | "paused" | "disabled" | "untested";
   server: { name: string; version: string; protocol: string } | null;
@@ -146,7 +146,10 @@ function ConnectionCard({ connection, onChange }: { connection: Connection; onCh
       <dl className="mc-facts">
         <div><dt>Server</dt><dd>{connection.server ? `${connection.server.name} ${connection.server.version}` : "—"}</dd></div>
         <div><dt>Transport</dt><dd>Streamable HTTP{connection.server ? ` · MCP ${connection.server.protocol}` : ""}</dd></div>
-        <div><dt>Authentication</dt><dd>{connection.auth.type === "none" ? "None" : `${connection.auth.type === "bearer" ? "Bearer token" : connection.auth.header} · ${connection.auth.secret_set ? "set" : "missing"}`}</dd></div>
+        <div><dt>Authentication</dt><dd>{connection.auth.type === "none" ? "None"
+          : connection.auth.type === "oauth"
+            ? `OAuth 2.1 · ${connection.auth.secret_set ? `signed in ${when(connection.auth.signed_in_at ?? null)}` : "not signed in"}`
+            : `${connection.auth.type === "bearer" ? "Bearer token" : connection.auth.header} · ${connection.auth.secret_set ? "set" : "missing"}`}</dd></div>
         <div><dt>Last successful check</dt><dd>{when(connection.last_ok_at)}</dd></div>
         <div><dt>Response time</dt><dd>{connection.last_latency_ms != null ? `${connection.last_latency_ms} ms` : "—"}</dd></div>
         {connection.last_error && <div className="mc-facts__wide"><dt>Last error</dt><dd>{connection.last_error}</dd></div>}
@@ -154,6 +157,15 @@ function ConnectionCard({ connection, onChange }: { connection: Connection; onCh
       </dl>
 
       <div className="mc-actions">
+        {connection.auth.type === "oauth" && (
+          <button type="button" className="qc-primary-button" disabled={busy !== ""}
+                  onClick={() => void act("signin", async () => {
+                    const body = await send(`/api/mcp/connections/${connection.id}/oauth/start`, "POST");
+                    window.location.assign(body.url);
+                  })}>
+            <Plug size={14} /> {busy === "signin" ? "Opening sign-in…" : connection.auth.secret_set ? "Sign in again" : "Sign in"}
+          </button>
+        )}
         <button type="button" className="qc-ghost-button" disabled={busy !== ""} onClick={() => void act("test", () => send(`/api/mcp/connections/${connection.id}/test`, "POST"))}>
           <RefreshCw size={14} /> {busy === "test" ? "Testing…" : "Test and refresh tools"}
         </button>
@@ -220,7 +232,7 @@ export function McpConnections() {
   const [error, setError] = useState("");
   const [adding, setAdding] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [form, setForm] = useState({ name: "", url: "", type: "none", header: "X-API-Key", secret: "" });
+  const [form, setForm] = useState({ name: "", url: "", type: "none", header: "X-API-Key", secret: "", clientId: "", clientSecret: "" });
 
   const load = useCallback(async () => {
     try {
@@ -241,9 +253,11 @@ export function McpConnections() {
     try {
       await send("/api/mcp/connections", "POST", {
         name: form.name, url: form.url,
-        auth: form.type === "none" ? { type: "none" } : { type: form.type, header: form.type === "header" ? form.header : null, secret: form.secret },
+        auth: form.type === "none" ? { type: "none" }
+          : form.type === "oauth" ? { type: "oauth", client_id: form.clientId || null, client_secret: form.clientSecret || null }
+          : { type: form.type, header: form.type === "header" ? form.header : null, secret: form.secret },
       });
-      setForm({ name: "", url: "", type: "none", header: "X-API-Key", secret: "" });
+      setForm({ name: "", url: "", type: "none", header: "X-API-Key", secret: "", clientId: "", clientSecret: "" });
       setAdding(false);
       await load();
     } catch (failure) {
@@ -275,15 +289,22 @@ export function McpConnections() {
               <option value="none">None</option>
               <option value="bearer">Bearer token</option>
               <option value="header">API key header</option>
+              <option value="oauth">OAuth 2.1 sign-in</option>
             </select>
           </label>
           {form.type === "header" && (
             <label>Header name<input required pattern="[A-Za-z0-9-]{1,64}" value={form.header} onChange={(e) => setForm({ ...form, header: e.target.value })} /></label>
           )}
-          {form.type !== "none" && (
+          {form.type === "oauth" && (
+            <>
+              <label>Client id (optional)<input maxLength={300} placeholder="Leave empty to register automatically" value={form.clientId} onChange={(e) => setForm({ ...form, clientId: e.target.value })} /></label>
+              <label>Client secret (optional)<input type="password" autoComplete="off" value={form.clientSecret} onChange={(e) => setForm({ ...form, clientSecret: e.target.value })} /></label>
+            </>
+          )}
+          {form.type !== "none" && form.type !== "oauth" && (
             <label>{form.type === "bearer" ? "Token" : "Key"}<input required type="password" autoComplete="off" value={form.secret} onChange={(e) => setForm({ ...form, secret: e.target.value })} /></label>
           )}
-          <p className="qc-muted mc-form__note">The secret is stored encrypted on the server and never shown again. OAuth 2.1 servers are not supported yet.</p>
+          <p className="qc-muted mc-form__note">The secret is stored encrypted on the server and never shown again. For OAuth 2.1, add the server, then press Sign in on its card: you approve access on the server&apos;s own page (PKCE), and tokens are stored encrypted and refreshed automatically.</p>
           <div className="mc-actions">
             <button type="button" className="qc-ghost-button" onClick={() => setAdding(false)}>Cancel</button>
             <button type="submit" className="qc-primary-button" disabled={busy}>{busy ? "Connecting…" : "Add and test"}</button>

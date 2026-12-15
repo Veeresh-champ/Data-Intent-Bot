@@ -138,7 +138,7 @@ def _headers(doc):
     if auth.get("type") in (None, "none") or not auth.get("secret"):
         return {}
     value = _fernet().decrypt(auth["secret"].encode()).decode()
-    if auth["type"] == "bearer":
+    if auth["type"] in ("bearer", "oauth"):
         return {"Authorization": f"Bearer {value}"}
     return {auth.get("header") or "X-API-Key": value}
 
@@ -167,7 +167,9 @@ def public(doc):
         "name": doc["name"],
         "url": doc["url"],
         "transport": doc.get("transport", "streamable_http"),
-        "auth": {"type": auth.get("type", "none"), "header": auth.get("header"), "secret_set": bool(auth.get("secret"))},
+        "auth": {"type": auth.get("type", "none"), "header": auth.get("header"), "secret_set": bool(auth.get("secret")),
+                 **({"client_id": auth.get("client_id"), "signed_in_at": iso(auth.get("signed_in_at")),
+                     "expires_at": iso(auth.get("expires_at"))} if auth.get("type") == "oauth" else {})},
         "enabled": doc.get("enabled", True),
         "state": state,
         "server": doc.get("server"),
@@ -199,6 +201,10 @@ async def _session_run(doc, work, timeout):
 
     from mcp import ClientSession
     from mcp.client.streamable_http import streamablehttp_client
+
+    from backend import mcp_oauth
+
+    doc = await mcp_oauth.ensure_fresh(doc)
 
     async def run():
         async with streamablehttp_client(doc["url"], headers=_headers(doc), timeout=CONNECT_TIMEOUT,
@@ -355,9 +361,11 @@ async def call_tool(doc, tool_name, arguments, user):
 # --------------------------------------------------
 
 class AuthIn(BaseModel):
-    type: str = Field("none", pattern="^(none|bearer|header)$")
+    type: str = Field("none", pattern="^(none|bearer|header|oauth)$")
     header: str | None = Field(None, pattern=HEADER_NAME)
     secret: str | None = Field(None, max_length=4000)
+    client_id: str | None = Field(None, max_length=300)
+    client_secret: str | None = Field(None, max_length=2000)
 
 
 class ConnectionIn(BaseModel):
@@ -380,6 +388,13 @@ class CallIn(BaseModel):
 def _auth_doc(auth: AuthIn, previous=None):
     if auth.type == "none":
         return {"type": "none"}
+    if auth.type == "oauth":
+        # Tokens come from the sign-in (backend/mcp_oauth.py); an admin may give a pre-registered client.
+        keep = previous if (previous or {}).get("type") == "oauth" else {}
+        return {"type": "oauth", "client_id": (auth.client_id or "").strip() or keep.get("client_id"),
+                "client_secret": _seal(auth.client_secret) if auth.client_secret else keep.get("client_secret"),
+                **{k: keep[k] for k in ("secret", "refresh", "expires_at", "token_endpoint", "resource", "signed_in_at")
+                   if k in keep}}
     if auth.type == "header" and not auth.header:
         raise _bad("bad_auth", "Give the header name for the key, e.g. X-API-Key.")
     if auth.header and auth.header.lower() in {"host", "content-length", "cookie", "transfer-encoding"}:
@@ -456,6 +471,18 @@ async def test_connection(connection_id: str, user=Depends(require_manage)):
     connections.update_one({"_id": doc["_id"]}, {"$set": {"open_until": None}})  # an explicit test may try again
     doc = await discover(_get(connection_id))
     return public(doc)
+
+
+@router.post("/{connection_id}/oauth/start")
+def oauth_start(connection_id: str, user=Depends(require_manage)):
+    """The authorization server's consent URL for an OAuth 2.1 connection (see backend/mcp_oauth.py)."""
+
+    from backend import mcp_oauth
+
+    doc = _get(connection_id)
+    if (doc.get("auth") or {}).get("type") != "oauth":
+        raise _bad("not_oauth", "This connection does not use OAuth sign-in.", 409)
+    return {"url": mcp_oauth.start(doc, user), "redirect_uri": mcp_oauth.redirect_uri()}
 
 
 @router.post("/{connection_id}/tools/{tool_name}/call")

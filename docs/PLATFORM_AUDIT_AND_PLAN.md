@@ -176,7 +176,7 @@ Not verified: a live LLM answer to "Show companies using AWS" on real data. That
 | A. Official-SDK server with the 8 tools; stdio + Streamable HTTP | Done (4 tools added; all go through the secured `/api/agent/*`) |
 | B. MCP client: add, configure, auth, initialize, tools/list, discovery, schema validation, tools/call, results, test, health, disconnect; secrets never in browser | **Done on this branch** (`backend/mcp_connections.py`) |
 | B. Transport choice | Partly done: Streamable HTTP only. stdio would start programs on the API server, so it is refused on purpose |
-| B. OAuth 2.1 | **Not done**: bearer token or API-key header only |
+| B. OAuth 2.1 | **Done** (`backend/mcp_oauth.py`): protected-resource discovery (401 `resource_metadata` / RFC 9728), authorization-server metadata (RFC 8414), dynamic client registration (RFC 7591) or an admin-given client, authorization code + PKCE S256 (servers without S256 are refused), `resource` indicator, single-use hashed state tied to the admin, encrypted tokens, refresh before expiry. Tested end to end against a local authorization server in front of a real MCP server |
 | C. Orchestration: intent → tools → arguments → permissions → execute → grounded answer | **Done**: `backend/mcp_orchestrator.py`. A chat question that names a connected server or an allowed tool is matched deterministically; the model fills arguments only when the tool needs them (validated against the schema); the answer is the tool's own output, labelled external |
 | C. Limits, timeouts, retries, circuit breaker, trace ids, audit, per-tool permissions | Done for external MCP calls |
 | C. Cancellation, safe parallel calls, loop prevention for external tools | **Done**: one call per question, overall timeout, cancelled with the chat request; tool output is never fed back to a planner, so it cannot trigger more calls |
@@ -233,6 +233,7 @@ See "Test results". Not done: Docker build, an end-to-end browser run (no local 
 | `ZOOM_SCHEDULER_URL` / `NEXT_PUBLIC_ZOOM_SCHEDULER_URL` | API / frontend | Booking page (default `https://scheduler.zoom.us/sredeep`) |
 | `MCP_SECRET_KEY` | Render (API) | Encrypts external MCP secrets |
 | `MCP_ALLOW_PRIVATE_HOSTS`, `MCP_CLIENT_TIMEOUT_SECONDS`, `MCP_TOOL_TIMEOUT_SECONDS` | API | SSRF override and timeouts |
+| `MCP_OAUTH_REDIRECT_URI` | API (optional) | OAuth callback; default `<FRONTEND_URL>/api/mcp/oauth/callback` |
 | `TREG_API_TOKEN` | Cloudflare Worker **secret** | `npx wrangler secret put TREG_API_TOKEN` |
 | `TREG_MAX_COST_USD` | Worker var | Price limit per sample (default 0.25) |
 
@@ -246,5 +247,4 @@ See "Test results". Not done: Docker build, an end-to-end browser run (no local 
 
 1. Phase 6 leftovers: per-chart row-level provenance, advanced analysis (regression, clustering, scenarios), by-eye check of the new panels.
 2. Phase 1: check the new hero and prompt box by eye in a signed-in session.
-4. Phase 10B: OAuth 2.1 for external MCP servers.
 6. Live checks: Zoom (needs the app credentials), Treg (needs the token), a Docker build, a browser end-to-end run.

@@ -232,3 +232,166 @@ def test_users_without_permission_never_use_external_tools(monkeypatch):
 
     monkeypatch.setattr(mcp_orchestrator.permissions, "has", lambda user, perm: False)
     assert mcp_orchestrator.available({"username": "viewer"}) == []
+
+
+# ---------------------------------------------------------------- Phase 10B: OAuth 2.1 sign-in
+
+
+@pytest.fixture(scope="module")
+def oauth_server():
+    """A local OAuth 2.1 authorization server (PKCE, dynamic registration, refresh) in front of a real MCP server."""
+
+    import base64
+    import hashlib
+    from urllib.parse import urlencode
+
+    import uvicorn
+    from mcp.server.fastmcp import FastMCP
+    from starlette.applications import Starlette
+    from starlette.requests import Request
+    from starlette.responses import JSONResponse, RedirectResponse
+    from starlette.routing import Mount, Route
+
+    port = _free_port()
+    base = f"http://127.0.0.1:{port}"
+    state = {"codes": {}, "tokens": set(), "refresh": {}, "clients": set(), "n": 0}
+
+    mcp = FastMCP("oauth-tools", stateless_http=True)
+
+    @mcp.tool()
+    def whoami() -> str:
+        """Return a fixed greeting."""
+        return "signed in"
+
+    inner = mcp.streamable_http_app()
+
+    async def protected(scope, receive, send):
+        if scope["type"] == "http":
+            headers = dict(scope.get("headers") or [])
+            token = headers.get(b"authorization", b"").decode().removeprefix("Bearer ")
+            if token not in state["tokens"]:
+                await JSONResponse({"error": "unauthorized"}, status_code=401, headers={
+                    "WWW-Authenticate": f'Bearer resource_metadata="{base}/.well-known/oauth-protected-resource"'})(scope, receive, send)
+                return
+        await inner(scope, receive, send)
+
+    async def resource_meta(request):
+        return JSONResponse({"resource": f"{base}/mcp", "authorization_servers": [base]})
+
+    async def as_meta(request):
+        return JSONResponse({"issuer": base, "authorization_endpoint": f"{base}/authorize", "token_endpoint": f"{base}/token",
+                             "registration_endpoint": f"{base}/register", "code_challenge_methods_supported": ["S256"]})
+
+    async def register(request: Request):
+        body = await request.json()
+        client_id = f"client-{len(state['clients']) + 1}"
+        state["clients"].add(client_id)
+        state["redirect"] = body["redirect_uris"][0]
+        return JSONResponse({"client_id": client_id}, status_code=201)
+
+    async def authorize(request: Request):
+        q = request.query_params
+        assert q["client_id"] in state["clients"] and q["code_challenge_method"] == "S256" and q["resource"]
+        code = f"code-{len(state['codes'])}"
+        state["codes"][code] = q["code_challenge"]
+        return RedirectResponse(f"{q['redirect_uri']}?{urlencode({'code': code, 'state': q['state']})}", status_code=302)
+
+    def issue():
+        state["n"] += 1
+        access, refresh = f"access-{state['n']}", f"refresh-{state['n']}"
+        state["tokens"].add(access)
+        state["refresh"][refresh] = True
+        return {"access_token": access, "refresh_token": refresh, "token_type": "Bearer", "expires_in": 3600}
+
+    async def token(request: Request):
+        form = await request.form()
+        if form["grant_type"] == "authorization_code":
+            challenge = state["codes"].pop(form["code"], None)
+            digest = base64.urlsafe_b64encode(hashlib.sha256(form["code_verifier"].encode()).digest()).rstrip(b"=").decode()
+            if challenge != digest:
+                return JSONResponse({"error": "invalid_grant"}, status_code=400)
+            return JSONResponse(issue())
+        if form["grant_type"] == "refresh_token" and state["refresh"].pop(form["refresh_token"], None):
+            return JSONResponse(issue())
+        return JSONResponse({"error": "invalid_grant"}, status_code=400)
+
+    app = Starlette(routes=[
+        Route("/.well-known/oauth-protected-resource", resource_meta),
+        Route("/.well-known/oauth-authorization-server", as_meta),
+        Route("/register", register, methods=["POST"]),
+        Route("/authorize", authorize),
+        Route("/token", token, methods=["POST"]),
+        Mount("/", app=protected),
+    ], lifespan=lambda app: inner.router.lifespan_context(app))
+    config = uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning", lifespan="on")
+    instance = uvicorn.Server(config)
+    thread = threading.Thread(target=instance.run, daemon=True)
+    thread.start()
+    for _ in range(100):
+        if instance.started:
+            break
+        time.sleep(0.05)
+    yield {"url": f"{base}/mcp", "state": state}
+    instance.should_exit = True
+    thread.join(timeout=5)
+
+
+def test_oauth_sign_in_with_pkce_then_refresh(admin_client, oauth_server):
+    import asyncio
+    from datetime import datetime, timedelta, timezone
+    from urllib.parse import parse_qs, urlparse
+
+    import httpx
+
+    created = admin_client.post("/api/mcp/connections", json={"name": "OAuth tools", "url": oauth_server["url"],
+                                                               "auth": {"type": "oauth"}})
+    assert created.status_code == 201, created.text
+    conn = created.json()
+    assert conn["state"] == "error" and conn["tools"] == []  # no token yet: not shown as connected
+
+    started = admin_client.post(f"/api/mcp/connections/{conn['id']}/oauth/start")
+    assert started.status_code == 200, started.text
+    consent = started.json()["url"]
+    params = parse_qs(urlparse(consent).query)
+    assert params["code_challenge_method"] == ["S256"] and params["resource"] == [oauth_server["url"]]
+
+    # The browser visits the consent page; the server redirects back with a code.
+    back = httpx.get(consent, follow_redirects=False)
+    callback = urlparse(back.headers["location"])
+    done = admin_client.get(f"/api/mcp/oauth/callback?{callback.query}", follow_redirects=False)
+    assert done.status_code == 302 and "mcp_oauth=connected" in done.headers["location"]
+
+    listed = admin_client.get("/api/mcp/connections").json()["connections"][0]
+    assert listed["state"] == "connected" and [t["name"] for t in listed["tools"]] == ["whoami"]
+    assert listed["auth"]["type"] == "oauth" and listed["auth"]["secret_set"] and "access-" not in str(listed)
+
+    # A reused state is refused.
+    again = admin_client.get(f"/api/mcp/oauth/callback?{callback.query}", follow_redirects=False)
+    assert "invalid_state" in again.headers["location"]
+
+    # An expiring token is refreshed before the next call.
+    mcp_connections.connections.update_one({"_id": conn["id"]}, {"$set": {
+        "auth.expires_at": datetime.now(timezone.utc) + timedelta(seconds=5)}})
+    admin_client.patch(f"/api/mcp/connections/{conn['id']}", json={"allowed_tools": ["whoami"]})
+    doc = mcp_connections.connections.find_one({"_id": conn["id"]})
+    before = doc["auth"]["secret"]
+    result = asyncio.run(mcp_connections.call_tool(doc, "whoami", {}, {"username": ADMIN["username"]}))
+    assert result["ok"] and result["content"][0]["text"] == "signed in"
+    assert mcp_connections.connections.find_one({"_id": conn["id"]})["auth"]["secret"] != before
+
+
+def test_oauth_refused_without_pkce(monkeypatch):
+    from backend import mcp_oauth
+
+    monkeypatch.setattr(mcp_oauth, "_get_json", lambda client, url: (
+        {"authorization_endpoint": "https://a.example/auth", "token_endpoint": "https://a.example/token"}
+        if "authorization-server" in url else None))
+    monkeypatch.setattr(mcp_oauth, "_safe", lambda url: url)
+
+    class Probe:
+        headers = {}
+
+    monkeypatch.setattr("httpx.Client.post", lambda self, *a, **k: Probe())
+    with pytest.raises(Exception) as caught:
+        mcp_oauth.discover("https://a.example/mcp")
+    assert "PKCE" in str(caught.value.detail)
