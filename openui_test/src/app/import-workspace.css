@@ -238,3 +238,6 @@
 /* Datacard: semantic mapping state (catalog-page.tsx) */
 .qc-mapping-state[data-state="confirmed"] { color: var(--qc-success); border-color: color-mix(in srgb, var(--qc-success) 50%, transparent); }
 .qc-mapping-state[data-state="review"] { color: var(--qc-warning, #b7791f); border-color: color-mix(in srgb, var(--qc-warning, #b7791f) 50%, transparent); }
+.zm__result { margin: 0; padding: 10px 12px; border-radius: 10px; font-size: 13px; border: 1px solid var(--qc-line); }
+.zm__result--ok { border-color: #1a7f4b; color: #1a7f4b; }
+.zm__result--bad { border-color: #a15c00; color: #a15c00; }

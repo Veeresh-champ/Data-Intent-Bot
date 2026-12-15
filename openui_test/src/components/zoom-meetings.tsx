@@ -39,7 +39,15 @@ function when(meeting: Meeting) {
   }
 }
 
-export function ZoomMeetingsDialog({ onClose }: { onClose: () => void }) {
+const RESULT_TEXT: Record<string, { ok: boolean; text: string }> = {
+  connected: { ok: true, text: "Zoom is connected. You can create meetings now." },
+  cancelled: { ok: false, text: "Zoom sign-in was cancelled. Click Connect Zoom to try again." },
+  invalid_state: { ok: false, text: "The Zoom sign-in expired or was started in another tab. Click Connect Zoom again in this tab." },
+  error: { ok: false, text: "Zoom did not accept the sign-in. Check the app's Client ID and Secret, then try again." },
+};
+
+export function ZoomMeetingsDialog({ onClose, result }: { onClose: () => void; result?: string | null }) {
+  const outcome = result ? RESULT_TEXT[result] ?? null : null;
   const me = useSessionUser();
   const [status, setStatus] = useState<Status | null>(null);
   const [meetings, setMeetings] = useState<Meeting[] | null>(null);
@@ -150,6 +158,9 @@ export function ZoomMeetingsDialog({ onClose }: { onClose: () => void }) {
           </section>
         )}
 
+        {outcome && (
+          <p className={outcome.ok ? "zm__result zm__result--ok" : "zm__result zm__result--bad"} role="status">{outcome.text}</p>
+        )}
         <section className="zm__card">
           <h3><CalendarPlus size={15} aria-hidden="true" /> Create a Zoom meeting</h3>
           {!status ? (

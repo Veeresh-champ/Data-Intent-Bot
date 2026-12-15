@@ -136,7 +136,17 @@ function SearchShortcut() {
 
 /** Meetings: the Zoom Scheduler booking page and Zoom meeting creation (components/zoom-meetings.tsx). */
 function BookMeetingItem() {
-  const [open, setOpen] = useState(false);
+  // Back from Zoom's consent page (/?zoom=connected|cancelled|invalid_state|error):
+  // reopen Meetings with the result, then drop the parameter from the address.
+  const [returned] = useState<string | null>(() =>
+    typeof window === "undefined" ? null : new URLSearchParams(window.location.search).get("zoom"));
+  const [open, setOpen] = useState(Boolean(returned));
+  useEffect(() => {
+    if (!returned) return;
+    const url = new URL(window.location.href);
+    url.searchParams.delete("zoom");
+    window.history.replaceState(null, "", url.pathname + url.search + url.hash);
+  }, [returned]);
   return (
     <>
       <AgentInterface.SidebarItem
@@ -149,7 +159,7 @@ function BookMeetingItem() {
       >
         Meetings
       </AgentInterface.SidebarItem>
-      {open && <ZoomMeetingsDialog onClose={() => setOpen(false)} />}
+      {open && <ZoomMeetingsDialog result={returned} onClose={() => setOpen(false)} />}
     </>
   );
 }
