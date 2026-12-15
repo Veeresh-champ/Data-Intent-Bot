@@ -6,6 +6,7 @@ import {
 } from "lucide-react";
 
 import { AiBriefing } from "@/components/lab/ai-briefing";
+import { ExplainPanel, StudioSteps, type ChartExplanation, type Studio } from "@/components/lab/explain-panel";
 import { MiniChartView, type MiniChart } from "@/components/lab/mini-charts";
 import { CountUp, useReveal } from "@/components/lab/shared";
 import { ToolPage, useApi, useAsk } from "@/components/tools/shared";
@@ -39,10 +40,13 @@ type Insight = {
   tags?: string[];
   chart?: MiniChart | null;
   ask?: string | null;
+  explanation?: ChartExplanation;
+  studio?: Studio;
 };
 type Result = {
   dataset: string; rows_analyzed: number; total_rows: number; sampled: boolean; metric: string | null;
   columns?: Record<string, { role: string; missing: number }>; insights: Insight[]; note?: string;
+  mapping?: { version?: number; status?: string } | null;
 };
 
 /** Accent colour per category, so the grid reads at a glance. */
@@ -95,6 +99,26 @@ function InsightCard({ insight, index, onAsk }: { insight: Insight; index: numbe
           {insight.evidence.pipeline && <pre className="qi-code">{JSON.stringify(insight.evidence.pipeline, null, 2)}</pre>}
         </div>
       )}
+      <ExplainPanel explanation={insight.explanation} onAsk={onAsk} />
+    </article>
+  );
+}
+
+/** Insights Studio row: chart on the left, the four steps on the right. */
+function StudioRow({ insight, onAsk }: { insight: Insight; onAsk: (q: string) => void }) {
+  const { ref, visible } = useReveal<HTMLElement>();
+  return (
+    <article ref={ref} className={`xp-row ${visible ? "is-visible" : ""}`}>
+      <header className="xp-row__head">
+        <span className="ai-rank">#{insight.rank}</span>
+        <span className="ai-cat">{insight.category}</span>
+        <h3>{insight.title}</h3>
+      </header>
+      <div className="xp-row__body">
+        {insight.chart && <div className="ai-chart xp-row__chart"><MiniChartView chart={insight.chart} visible={visible} /></div>}
+        <StudioSteps studio={insight.studio} onAsk={onAsk} />
+      </div>
+      <ExplainPanel explanation={insight.explanation} onAsk={onAsk} />
     </article>
   );
 }
@@ -120,6 +144,8 @@ export function AutoInsightsPage() {
   const selected = stored && list.some((d) => d.name === stored) ? stored : list[0]?.name ?? "";
   const result = useApi<Result>(selected ? `/api/insights/auto?collection=${encodeURIComponent(selected)}&views=1` : null);
   const [filter, setFilter] = useState("all");
+  const [layout, setLayout] = useLocalStorage("qc-insights-layout");
+  const studio = layout === "studio";
   const data = result.data && result.data.dataset === selected ? result.data : null;
   const insights = useMemo(() => data?.insights ?? [], [data]);
   const filters = useMemo(() => ["all", ...Array.from(new Set(insights.flatMap((i) => [i.category, ...(i.tags ?? [])])))], [insights]);
@@ -165,7 +191,16 @@ export function AutoInsightsPage() {
             <Stat index={3} icon={<ShieldCheck size={16} />} label="cells filled" value={filled} format="percent" />
           </section>
           <AiBriefing key={selected} collection={selected} view="insights" />
-          {data.metric && <p className="ai-summary">Main measure: <code>{data.metric}</code> · ranked by impact × confidence · <span className="qr-badge qr-badge--verified">Verified from the data</span></p>}
+          {data.metric && (
+            <p className="ai-summary">
+              Main measure: <code>{data.metric}</code> · ranked by impact × confidence · <span className="qr-badge qr-badge--verified">Verified from the data</span>
+              {data.mapping && <> · column meanings v{data.mapping.version} ({data.mapping.status?.replace("_", " ")})</>}
+            </p>
+          )}
+          <div className="xp-layout" role="tablist" aria-label="Layout">
+            <button type="button" role="tab" aria-selected={!studio} className={`ai-filter ${!studio ? "is-active" : ""}`} onClick={() => setLayout("cards")}>Cards</button>
+            <button type="button" role="tab" aria-selected={studio} className={`ai-filter ${studio ? "is-active" : ""}`} onClick={() => setLayout("studio")}>Insights Studio</button>
+          </div>
           <div className="ai-filters" role="tablist" aria-label="Filter insights">
             {filters.map((f) => (
               <button key={f} type="button" role="tab" aria-selected={active === f}
@@ -179,7 +214,9 @@ export function AutoInsightsPage() {
               {insights.length ? "No insights in this category." : "This dataset has no rows to analyse yet."}
             </div>
           ) : (
-            <div className="ai-grid">{shown.map((i, n) => <InsightCard key={i.id} insight={i} index={n} onAsk={ask} />)}</div>
+            studio
+              ? <div className="xp-rows">{shown.map((i) => <StudioRow key={i.id} insight={i} onAsk={ask} />)}</div>
+              : <div className="ai-grid">{shown.map((i, n) => <InsightCard key={i.id} insight={i} index={n} onAsk={ask} />)}</div>
           )}
           {insights.length > 0 && insights.length < 10 && (
             <p className="ai-summary">

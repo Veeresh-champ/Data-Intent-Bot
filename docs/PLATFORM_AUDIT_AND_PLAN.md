@@ -77,7 +77,7 @@ Not found: broken endpoints in the existing test suite (the suite passed before 
 | Each mapping: original, meaning, type, category, confidence, reason, samples, status | Done | Personal data samples hidden |
 | Manual correction; low confidence = needs review | Done | Confidence below 0.7 means needs review. Publishing is blocked until each column is reviewed |
 | Saved with versions | Done | `app_dataset_mappings`, `mapping_version`; `PUT` refuses stale versions (409); history route |
-| All modules use the confirmed mapping | Partly done | `profiling.field_roles` (dashboards, insights, opportunities), provenance and the query planner use it. Analytics lab charts still pick fields their own way |
+| All modules use the confirmed mapping | Done | `profiling.field_roles` (dashboards, opportunities), provenance, the query planner, and now the Insights page and Analytics lab charts (`backend/chart_explain.apply_mapping` / `metric_of`). Only a *confirmed* mapping changes chart roles |
 
 ### Phase 3: full-screen import workspace
 
@@ -122,11 +122,11 @@ Not found: broken endpoints in the existing test suite (the suite passed before 
 | Overview: KPIs, trends, top/bottom, geography, quality, findings | Existing (`project-dashboard.tsx`, Insights hub, maps) |
 | Exploration charts | Existing for most (bar, line, area, pie/donut, treemap, heatmap, scatter, histogram, map, Sankey, network in the analytics lab). Box/violin plots, correlation matrix and Pareto were not checked one by one |
 | Advanced: forecasting, clustering, anomalies, statistical tests | Partly existing (`auto_insights.py`: trends, anomalies, outliers; it refuses with too few records). Regression, clustering and scenario analysis: not done |
-| Explanation for every chart (12 points) | **Not done** as a uniform panel |
-| Insights Studio (observation → evidence → implication → next question) | Partly existing (auto insights show evidence); the four-part layout is not done |
-| Pick charts from structure and meanings; "More visualizations" | Not done |
+| Explanation for every chart (12 points) | **Done**: `backend/chart_explain.explain` adds question, chart, how to read, finding, numbers, columns with meanings, records used/left out, scope, method, caveats, why it matters, action (+ next question, source versions) to every Insights card and lab tile; `explain-panel.tsx` shows it behind "Explain this chart" |
+| Insights Studio (observation → evidence → implication → next question) | **Done**: "Insights Studio" layout on the Insights page (chart + four steps per finding; next question runs only when clicked) |
+| Pick charts from structure and meanings; "More visualizations" | **Done**: confirmed meanings set roles and the main measure (e.g. a confirmed technology column becomes a group-by, a confirmed revenue column the main measure, identifiers/contacts are never charted). The lab has a "More visualizations" toggle with up to 12 further charts the data supports |
 
-Phase 6 is the largest open item on this branch.
+Still open in Phase 6: per-chart provenance button (row-level), box/violin/correlation-matrix checks one by one, regression/clustering/scenario analysis, and a by-eye check of the new layout in a signed-in browser.
 
 ### Phase 7: chatbot and contextual suggestions
 
@@ -244,7 +244,7 @@ See "Test results". Not done: Docker build, an end-to-end browser run (no local 
 
 ## 6. Still open (in priority order)
 
-1. Phase 6: chart explanation panel, the Insights Studio four-part layout, picking charts from confirmed meanings.
+1. Phase 6 leftovers: per-chart row-level provenance, advanced analysis (regression, clustering, scenarios), by-eye check of the new panels.
 2. Phase 1: AI Search Hero and a custom prompt box, checked by eye in a signed-in session.
 3. Phase 10C: let the chat agent call *allowed* external MCP tools, with limits, cancellation and loop caps.
 4. Phase 10B: OAuth 2.1 for external MCP servers.
