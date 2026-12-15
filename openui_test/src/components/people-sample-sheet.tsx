@@ -2,6 +2,8 @@
 
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+
+import { portalTarget } from "@/lib/portal";
 import { AlertTriangle, Building2, ExternalLink, Info, Loader2, MapPin, RotateCcw, UserRoundSearch, X } from "lucide-react";
 
 import {
@@ -268,6 +270,6 @@ export function PeopleSampleSheet({
         </footer>
       </aside>
     </div>,
-    document.body,
+    portalTarget(),
   );
 }

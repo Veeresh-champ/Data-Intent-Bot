@@ -2,6 +2,8 @@
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+
+import { portalTarget } from "@/lib/portal";
 import {
   AlertTriangle, ArrowLeft, ArrowRight, CheckCircle2, Columns3, FileSpreadsheet, KeyRound, Search, X,
 } from "lucide-react";
@@ -92,7 +94,7 @@ export function WorkspaceShell({
       <div className="iw-body">{children}</div>
       <footer className="iw-foot">{footer}</footer>
     </div>,
-    document.body,
+    portalTarget(),
   );
 }
 

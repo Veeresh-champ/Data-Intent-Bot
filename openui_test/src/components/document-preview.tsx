@@ -2,6 +2,8 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+
+import { portalTarget } from "@/lib/portal";
 import { ExternalLink, FileText, Image as ImageIcon, Maximize2, Minimize2, X, ZoomIn, ZoomOut } from "lucide-react";
 
 import { track } from "@/lib/analytics";
@@ -124,6 +126,6 @@ export function DocumentPreview({ file, onClose }: { file: File; onClose: () => 
         </div>
       </div>
     </div>,
-    document.body,
+    portalTarget(),
   );
 }

@@ -2,6 +2,8 @@
 
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { createPortal } from "react-dom";
+
+import { portalTarget } from "@/lib/portal";
 import { CalendarClock, CalendarPlus, Copy, ExternalLink, Link2, Link2Off, Loader2, Video, X } from "lucide-react";
 
 import { authFetch, errorMessage } from "@/lib/api";
@@ -239,7 +241,6 @@ export function ZoomMeetingsDialog({ onClose, result }: { onClose: () => void; r
         {error && <p className="qc-upload__error" role="alert">{error}</p>}
       </div>
     </div>,
-    // Inside .qc-app, so the app's colours and theme apply to the page.
-    document.querySelector(".qc-app") ?? document.body,
+    portalTarget(),
   );
 }

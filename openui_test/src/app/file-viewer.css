@@ -1,7 +1,7 @@
 /* ---------- Full-screen file viewer (components/file-viewer.tsx) ---------- */
 .fv-backdrop {
   position: fixed; inset: 0; z-index: 1000; display: grid; place-items: center; padding: 10px;
-  background: color-mix(in srgb, #000 50%, transparent);
+  background: var(--qc-bg, #faf7f0); /* solid: nothing behind the viewer shows through */
 }
 .fv {
   display: flex; flex-direction: column; width: 100%; height: calc(100dvh - 20px);

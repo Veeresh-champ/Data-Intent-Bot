@@ -2,6 +2,8 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
 import { createPortal } from "react-dom";
+
+import { portalTarget } from "@/lib/portal";
 import {
   ArrowDown, ArrowUp, ChevronFirst, ChevronLast, ChevronLeft, ChevronRight, Download, FileSpreadsheet,
   Info, Maximize2, Minimize2, Search, X, ZoomIn, ZoomOut,
@@ -427,7 +429,7 @@ export function FileViewer({ name, label, onClose }: { name: string; label?: str
         )}
       </div>
     </div>,
-    document.body,
+    portalTarget(),
   );
 }
 
