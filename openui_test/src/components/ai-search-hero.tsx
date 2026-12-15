@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useThread, type PromptTemplate } from "@openuidev/react-ui";
-import { ArrowUp, Database, Layers, Mic, MicOff, Search, ShieldCheck, Sparkles, Square, X } from "lucide-react";
+import { ArrowUp, Database, Layers, Mic, MicOff, Search, ShieldCheck, Square, X } from "lucide-react";
 
 import { authFetch } from "@/lib/api";
 import { getSpeechRecognition, type SpeechRecognitionLike } from "@/lib/speech";
@@ -168,7 +168,6 @@ export function AiSearchHero({ name, starters, templates }: {
   return (
     <section className="ash" aria-label="Ask your data">
       <div className="ash__glow" aria-hidden="true" />
-      <p className="ash__eyebrow"><Sparkles size={13} /> AI data search</p>
       <h1 className="ash__title">{name ? `Good to see you, ${name}.` : "Ask your data anything."}</h1>
       <p className="ash__lead">
         Every internal number comes from your data and can be traced to its source rows. Web research is shown separately, with citations.

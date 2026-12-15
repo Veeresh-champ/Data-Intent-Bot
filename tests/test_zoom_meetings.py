@@ -60,7 +60,7 @@ def test_not_configured_shows_setup_state(logged_in, monkeypatch):
     body = logged_in.get("/api/integrations/zoom/status").json()
     assert body["configured"] is False and body["connected"] is False
     assert "not configured" in body["message"]
-    assert body["scheduler_url"] == "https://scheduler.zoom.us/sredeep"
+    assert body["scheduler_url"] is None  # no booking page unless ZOOM_SCHEDULER_URL is set
     assert logged_in.get("/api/integrations/zoom/connect").status_code == 503
     assert logged_in.post("/api/integrations/zoom/meetings", json={
         "topic": "x", "start_time": "2030-01-01T10:00"}).status_code == 503

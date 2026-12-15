@@ -54,7 +54,7 @@ AUTHORIZE_URL = "https://zoom.us/oauth/authorize"
 TOKEN_URL = "https://zoom.us/oauth/token"
 REVOKE_URL = "https://zoom.us/oauth/revoke"
 API_URL = "https://api.zoom.us/v2"
-DEFAULT_SCHEDULER_URL = "https://scheduler.zoom.us/sredeep"
+DEFAULT_SCHEDULER_URL = ""  # no booking page unless ZOOM_SCHEDULER_URL is set
 STATE_MINUTES = 10
 TIMEOUT = 15.0
 MAX_INVITEES = 50
@@ -136,6 +136,20 @@ def _store(username, tokens):
     }, "$setOnInsert": {"connected_at": now}}, upsert=True)
 
 
+def _remember_profile(username):
+    """Name and e-mail of the connected Zoom user (scope user:read:user), shown in the Meetings panel."""
+
+    try:
+        response = _api(username, "GET", "/users/me")
+        if response.status_code == 200:
+            me = response.json()
+            name = " ".join(p for p in (me.get("first_name"), me.get("last_name")) if p) or me.get("display_name")
+            connections.update_one({"username": username}, {"$set": {"zoom_user": {
+                "name": (name or "")[:120], "email": (me.get("email") or "")[:200]}}})
+    except Exception:  # noqa: BLE001 - the connection works without the profile
+        pass
+
+
 def _zoom_error(response):
     try:
         body = response.json()
@@ -194,10 +208,11 @@ def _api(username, method, path, **kwargs):
 
 @router.get("/status")
 def status(user=Depends(permissions.require("chat:create", session_only=True))):
-    doc = connections.find_one({"username": user["username"]}, {"connected_at": 1, "scope": 1})
+    doc = connections.find_one({"username": user["username"]}, {"connected_at": 1, "scope": 1, "zoom_user": 1})
     return {
         "configured": configured(),
         "connected": bool(doc),
+        "zoom_user": (doc or {}).get("zoom_user"),
         "connected_at": doc["connected_at"].isoformat() if doc and doc.get("connected_at") else None,
         "scheduler_url": scheduler_url(),
         "message": None if configured() else
@@ -245,6 +260,7 @@ def callback(request: Request, code: str | None = None, state: str | None = None
     if response.status_code != 200 or not response.json().get("access_token"):
         return _back("error")
     _store(user["username"], response.json())
+    _remember_profile(user["username"])
     _audit(user, "zoom.connect", {})
     return _back("connected")
 

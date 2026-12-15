@@ -6,6 +6,7 @@ import { CalendarClock, CalendarPlus, Copy, ExternalLink, Link2, Link2Off, Loade
 
 import { authFetch, errorMessage } from "@/lib/api";
 import { zoomSchedulerUrl } from "@/lib/scheduler";
+import { useSessionUser } from "@/lib/session";
 
 /**
  * Meetings: book through the Zoom Scheduler page, or create a Zoom meeting
@@ -14,7 +15,10 @@ import { zoomSchedulerUrl } from "@/lib/scheduler";
  * when the server confirms Zoom answered "created".
  */
 
-type Status = { configured: boolean; connected: boolean; connected_at: string | null; scheduler_url: string | null; message: string | null };
+type Status = {
+  configured: boolean; connected: boolean; connected_at: string | null; scheduler_url: string | null; message: string | null;
+  zoom_user?: { name: string; email: string } | null;
+};
 type Meeting = { id: number; topic: string; start_time?: string; timezone?: string; duration?: number; join_url?: string; agenda?: string };
 
 const ZONE = typeof Intl !== "undefined" ? Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC" : "UTC";
@@ -36,6 +40,7 @@ function when(meeting: Meeting) {
 }
 
 export function ZoomMeetingsDialog({ onClose }: { onClose: () => void }) {
+  const me = useSessionUser();
   const [status, setStatus] = useState<Status | null>(null);
   const [meetings, setMeetings] = useState<Meeting[] | null>(null);
   const [error, setError] = useState("");
@@ -131,19 +136,19 @@ export function ZoomMeetingsDialog({ onClose }: { onClose: () => void }) {
     <div className="zm-backdrop" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
       <div className="zm" role="dialog" aria-modal="true" aria-label="Meetings">
         <header className="zm__head">
-          <h2><Video size={18} aria-hidden="true" /> Meetings</h2>
+          <h2><Video size={18} aria-hidden="true" /> {me?.display_name ? `${me.display_name}'s meetings` : "Meetings"}</h2>
           <button type="button" className="iw-icon" onClick={onClose} aria-label="Close"><X size={16} /></button>
         </header>
 
-        <section className="zm__card">
-          <h3><CalendarClock size={15} aria-hidden="true" /> Book a meeting</h3>
-          <p className="iw-muted">Pick a free slot on the Zoom Scheduler booking page.</p>
-          {scheduler ? (
+        {scheduler && (
+          <section className="zm__card">
+            <h3><CalendarClock size={15} aria-hidden="true" /> Book a meeting</h3>
+            <p className="iw-muted">Pick a free slot on the Zoom Scheduler booking page.</p>
             <a className="qc-primary-button zm__link" href={scheduler} target="_blank" rel="noopener noreferrer">
               Open Zoom Scheduler <ExternalLink size={14} aria-hidden="true" />
             </a>
-          ) : <p className="iw-muted">No booking page is configured.</p>}
-        </section>
+          </section>
+        )}
 
         <section className="zm__card">
           <h3><CalendarPlus size={15} aria-hidden="true" /> Create a Zoom meeting</h3>
@@ -160,6 +165,9 @@ export function ZoomMeetingsDialog({ onClose }: { onClose: () => void }) {
             </>
           ) : (
             <>
+              <p className="iw-muted" role="status">
+                Connected to Zoom{status.zoom_user?.name ? ` as ${status.zoom_user.name}` : ""}{status.zoom_user?.email ? ` (${status.zoom_user.email})` : ""}. Meetings are created in this account.
+              </p>
               <form className="zm__form" onSubmit={(event) => void submit(event)}>
                 <label>Title<input required maxLength={200} value={form.topic} onChange={(e) => setForm({ ...form, topic: e.target.value })} /></label>
                 <label>Date and time ({ZONE})

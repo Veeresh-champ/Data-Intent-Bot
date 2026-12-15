@@ -41,3 +41,9 @@
   .ash__chips { grid-template-columns: 1fr; }
 }
 @media (prefers-reduced-motion: reduce) { .ash__chip, .apb { transition: none; } .apb.is-running .apb__send--stop { animation: none; } }
+
+/* The start page has one chat box: the hero's own. The library composer and the
+   floating voice buttons are hidden while the hero is on screen (they return in a thread). */
+.openui-agent-thread-container:has(.ash) .openui-agent-thread-composer,
+.openui-agent-thread-chat-panel:has(.ash) .openui-agent-thread-composer { display: none !important; }
+body:has(.ash) .voice-dock { display: none !important; }
