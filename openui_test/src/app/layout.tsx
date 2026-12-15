@@ -19,6 +19,7 @@ import "./insights-viz.css";
 import "./results.css";
 import "./upload.css";
 import "./import-workspace.css";
+import "./hero.css";
 
 const sans = Manrope({
   subsets: ["latin"],

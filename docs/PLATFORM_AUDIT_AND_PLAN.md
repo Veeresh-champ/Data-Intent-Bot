@@ -55,8 +55,8 @@ Not found: broken endpoints in the existing test suite (the suite passed before 
 | Line | Status | Where / gap |
 |---|---|---|
 | Check docs and compatibility; don't install blindly | Done | Components are rebuilt in the app's CSS, not installed (no new npm dependencies), so nothing clashes with this Next/React version |
-| AI Search Hero | **Not done** | The welcome screen is `AgentInterface.Welcome` from `@openuidev/react-ui`. It has not been replaced or checked by eye: there are no local sign-in credentials, so the "overlapping hero" could not be reproduced |
-| AI Prompt Box (submit, Enter, loading, clear, voice, responsive) | Partly done | Comes from the `AgentInterface` composer; voice input exists (`voice-dock.tsx`). No custom prompt box yet |
+| AI Search Hero | **Done (not yet checked by eye)** | `components/ai-search-hero.tsx` replaces the library welcome via `AgentInterface.Welcome` children: one centred column in normal flow (nothing positioned over the text, so it cannot overlap), live dataset/record counts, suggestion chips grouped by dataset. Production build passes; a signed-in visual check is still needed |
+| AI Prompt Box (submit, Enter, loading, clear, voice, responsive) | **Done** on the welcome screen: `AiPromptBox` (Enter sends, Shift+Enter new line, Esc clears, stop while answering, voice input where supported, 4,000-character limit, grows with text, mobile layout). Inside a thread the library composer is kept |
 | Suggestions after answers | Existing (improved) | `query-results.tsx` `FollowUpSuggestions` from `result_summary.follow_ups`; clickable, run only when picked. The planner now gets confirmed meanings (Phase 7) |
 | KPI Stat Card | Existing, reused | `query-results.tsx`, `project-dashboard.tsx`; new `StatCard` in the import workspace; values come from data |
 | Results table (Origin UI): sort, pages, search, scroll, export, empty states | Existing | `query-results.tsx` (page sizes 10/25/50, search, sort, CSV export controlled by permission) |
@@ -245,7 +245,7 @@ See "Test results". Not done: Docker build, an end-to-end browser run (no local 
 ## 6. Still open (in priority order)
 
 1. Phase 6 leftovers: per-chart row-level provenance, advanced analysis (regression, clustering, scenarios), by-eye check of the new panels.
-2. Phase 1: AI Search Hero and a custom prompt box, checked by eye in a signed-in session.
+2. Phase 1: check the new hero and prompt box by eye in a signed-in session.
 4. Phase 10B: OAuth 2.1 for external MCP servers.
 5. Phase 4: relationships, related datasets and KPIs on cards; drill-down.
 6. Live checks: Zoom (needs the app credentials), Treg (needs the token), a Docker build, a browser end-to-end run.

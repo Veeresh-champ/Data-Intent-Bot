@@ -24,6 +24,7 @@ import { QueryableAssistantMessage } from "@/components/assistant-message";
 import { renderSidebar, SettingsButton, TOOL_ROUTES } from "@/components/app-sidebar";
 import { artifactRenderers as queryRenderers } from "@/components/query-inspector";
 import { ChatFileDrop, Restricted } from "@/components/admin-only";
+import { AiSearchHero } from "@/components/ai-search-hero";
 import { Backdrop } from "@/components/backdrop";
 import { VoiceDock } from "@/components/voice-dock";
 import { useLocalStorage } from "@/lib/use-browser";
@@ -359,11 +360,9 @@ export default function CloudChat() {
             {headerTools}
           </AgentInterface.ThreadHeader>
 
-          <AgentInterface.Welcome
-            title={user ? `Good to see you, ${user.display_name.split(" ")[0]}` : "Queryable Chatbot"}
-            description="Ask about any dataset you can use. Every internal number comes from your data and can be traced to its source; web research is shown separately with citations."
-            promptTemplates={templates}
-          />
+          <AgentInterface.Welcome>
+            <AiSearchHero name={user?.display_name.split(" ")[0]} starters={starters} templates={templates} />
+          </AgentInterface.Welcome>
 
           <NavTracker />
           <VoiceDock />
