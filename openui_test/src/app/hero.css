@@ -1,7 +1,7 @@
 /* AI Search Hero and AI Prompt Box (components/ai-search-hero.tsx).
    One centred column in normal flow: nothing is absolutely positioned over
    the text, so the hero cannot overlap itself at any width. */
-.ash { position: relative; isolation: isolate; display: flex; flex-direction: column; align-items: center; gap: 14px; width: min(760px, 100%); margin: clamp(24px, 10vh, 96px) auto 32px; padding: 0 16px; text-align: center; }
+.ash { position: relative; isolation: isolate; display: flex; flex-direction: column; align-items: center; gap: 14px; width: min(760px, 100%); margin: clamp(56px, 20vh, 200px) auto 32px; padding: 0 16px; text-align: center; }
 .ash__glow { position: absolute; inset: -40px 10% auto; height: 220px; z-index: -1; border-radius: 50%; background: radial-gradient(closest-side, color-mix(in srgb, var(--qc-accent) 22%, transparent), transparent); filter: blur(24px); pointer-events: none; }
 .ash__eyebrow { display: inline-flex; gap: 6px; align-items: center; margin: 0; padding: 4px 12px; border-radius: 999px; border: 1px solid var(--qc-line); font-size: 12px; font-weight: 650; letter-spacing: 0.03em; color: var(--qc-accent); background: var(--qc-panel); }
 .ash__title { margin: 0; font-size: clamp(28px, 4.4vw, 44px); line-height: 1.12; letter-spacing: -0.02em; color: var(--qc-ink); }
@@ -47,3 +47,19 @@
 .openui-agent-thread-container:has(.ash) .openui-agent-thread-composer,
 .openui-agent-thread-chat-panel:has(.ash) .openui-agent-thread-composer { display: none !important; }
 body:has(.ash) .voice-dock { display: none !important; }
+
+/* One box only: the outer .apb shows focus, so the textarea itself gets no
+   outline, border, shadow or background (the app-wide :focus-visible ring
+   drew a second box inside it). */
+.qc-app .apb .apb__input,
+.qc-app .apb .apb__input:focus,
+.qc-app .apb .apb__input:focus-visible {
+  outline: none !important;
+  border: 0 !important;
+  box-shadow: none !important;
+  background: transparent !important;
+  padding: 2px 0;
+  -webkit-appearance: none;
+  appearance: none;
+}
+@media (max-width: 640px) { .ash { margin-top: 32px; } }
