@@ -10,7 +10,8 @@ const SESSION_COOKIES = [
 // Pages a signed-out visitor may open: sign-in and sign-up, the emailed links
 // (confirm your address, choose a new password, accept an invite) and the
 // page that explains a failed sign-in.
-const PUBLIC_PAGES = ["/login", "/signup", "/invite", "/reset-password", "/forgot-password", "/verify-email", "/auth-error"];
+// /oauth/consent checks the session itself and keeps the signed OAuth request when it sends someone to /login.
+const PUBLIC_PAGES = ["/login", "/signup", "/invite", "/reset-password", "/forgot-password", "/verify-email", "/auth-error", "/oauth/consent"];
 
 /**
  * Optimistic check only: send visitors without a session cookie to /login.

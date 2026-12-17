@@ -49,6 +49,8 @@ const PAGES = new Map([
   ["/forgot-password", "forgot-password"],
   ["/verify-email", "verify-email"],
   ["/auth-error", "auth-error"],
+  // OAuth consent for MCP clients (src/app/oauth/consent); checks the session itself.
+  ["/oauth/consent", "oauth-consent"],
 ]);
 // Same rule as src/proxy.ts: only the app itself needs a session cookie.
 const SESSION_COOKIES = ["intentbot.session_token", "__Secure-intentbot.session_token"];

@@ -10,7 +10,9 @@ import { copyFileSync, existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 
 // Keep in sync with PAGES in custom-worker.js.
-const PAGES = ["home", "login", "signup", "invite", "reset-password", "forgot-password", "verify-email", "auth-error"];
+const PAGES = ["home", "login", "signup", "invite", "reset-password", "forgot-password", "verify-email", "auth-error", "oauth-consent"];
+// Pages whose prerendered file sits in a subfolder of .next/server/app.
+const SOURCES = { home: "index", "oauth-consent": "oauth/consent" };
 
 const source = join(".next", "server", "app");
 const target = join(".open-next", "assets", "__pages");
@@ -25,7 +27,7 @@ const missing = [];
 for (const page of PAGES) {
   // The root page is prerendered as index.html; it is stored as home.html so the
   // assets server does not treat it as a folder index.
-  const file = join(source, `${page === "home" ? "index" : page}.html`);
+  const file = join(source, `${SOURCES[page] ?? page}.html`);
   if (!existsSync(file)) {
     missing.push(file);
     continue;
