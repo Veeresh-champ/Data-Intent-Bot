@@ -59,8 +59,14 @@ def booking_env(clients, monkeypatch):  # noqa: F811
 
 
 def first_slot(client):
+    # The first day with at least two free slots: later in the UTC day, today may have only one
+    # left, and the reschedule step needs a second.
     dates = client.get("/api/bookings/availability?tz=UTC").json()["dates"]
-    slots = client.get(f"/api/bookings/availability?tz=UTC&day={dates[0]}").json()["slots"]
+    slots = []
+    for day in dates:
+        slots = client.get(f"/api/bookings/availability?tz=UTC&day={day}").json()["slots"]
+        if len(slots) >= 2:
+            break
     return slots
 
 

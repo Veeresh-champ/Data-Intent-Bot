@@ -8,6 +8,7 @@ from urllib.parse import urlparse
 
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse, RedirectResponse, StreamingResponse
+from starlette.routing import Route
 from pydantic import BaseModel
 from pymongo.errors import PyMongoError
 
@@ -20,7 +21,7 @@ from backend.db import ping, project_scope
 from backend.guardrails import GuardrailViolation, check_question
 from backend import dashboard, insights, project_lab
 from backend import ai_briefing, auto_insights, datacard_extras, mcp_connections, mcp_oauth, monitors, semantic_mapping, suggestions, web_research, zoom_meetings
-from backend import meeting_booking
+from backend import mcp_gateway, meeting_booking
 from backend.langchain_agent import run_langchain_agent
 from backend.jev_router import route_question
 from backend.observability import logger, metrics_snapshot
@@ -37,7 +38,8 @@ async def lifespan(app):
         raise RuntimeError("Unsafe production settings: " + " ".join(problems))
     startup()
     monitor_task = asyncio.create_task(monitors.background_loop())
-    yield
+    async with mcp_gateway.running(app):  # remote MCP endpoint /api/mcp (backend/mcp_gateway.py)
+        yield
     monitor_task.cancel()
     executor.shutdown(wait=False, cancel_futures=True)
 
@@ -73,6 +75,12 @@ app.include_router(mcp_oauth.router)
 app.include_router(zoom_meetings.router)
 app.include_router(meeting_booking.router)
 app.include_router(mcp_connections.router)
+# Remote MCP endpoint (Streamable HTTP) for other agents and MCP clients: backend/mcp_gateway.py.
+for _mcp_path in mcp_gateway.PATHS:
+    app.router.routes.append(Route(_mcp_path, endpoint=mcp_gateway.endpoint, methods=["GET", "POST", "DELETE"]))
+# OAuth discovery for it (RFC 9728), only answered when MCP_RESOURCE_URL is set.
+for _mcp_path in mcp_gateway.METADATA_PATHS:
+    app.router.routes.append(Route(_mcp_path, endpoint=mcp_gateway.metadata_endpoint, methods=["GET"]))
 
 executor = ThreadPoolExecutor(max_workers=4)
 
@@ -145,6 +153,8 @@ async def reject_cross_site_writes(request: Request, call_next):
 
     path = request.url.path
     protected = path.startswith(("/api/", "/ask/", "/a2a/")) or path in {"/ask", "/a2a"}
+    if path in mcp_gateway.PATHS:
+        protected = False  # API keys / OAuth tokens only (no cookies), own Origin allow-list: backend/mcp_gateway.py
     if request.method in {"POST", "PUT", "PATCH", "DELETE"} and protected:
         origin = request.headers.get("origin")
         if origin and origin.rstrip("/") not in _allowed_origins():

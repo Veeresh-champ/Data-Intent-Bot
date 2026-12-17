@@ -164,7 +164,8 @@
 .qp__board {
   display: grid;
   gap: 6px;
-  max-height: 420px;
+  /* Long column lists use the height of the window instead of a small scroll box. */
+  max-height: max(420px, calc(100vh - 320px));
   overflow: auto;
 }
 

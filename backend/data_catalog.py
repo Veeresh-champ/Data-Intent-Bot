@@ -178,6 +178,9 @@ def snake(text, fallback):
 
     text = re.sub(r"^\s*#\s*(?=of\b)", "number ", str(text or ""), flags=re.I)  # '# of companies'
     text = re.sub(r"^\s*#\s*$", "number", text)
+    # '#Company' / '# Contacts' hold how many, not names: 'company_count', never 'company'
+    # (a field called 'company' reads as company names to the query planner).
+    text = re.sub(r"^\s*#\s*(.+)$", r"\1 count", text)
     value = re.sub(r"[^0-9a-zA-Z]+", "_", text.strip()).strip("_").lower()
     if not value:
         value = fallback
@@ -382,8 +385,26 @@ def _read_csv(content, suffix=""):
     return rows, delimiter
 
 
+def _list_item_text(item):
+    """One list element as readable text: {"email": "a@x"} -> "a@x", {"n": "A", "r": "CTO"} -> "n: A, r: CTO"."""
+
+    if isinstance(item, dict):
+        flat = {k: v for k, v in _flatten_record(item).items() if v not in (None, "")}
+        if len(flat) == 1:
+            return str(next(iter(flat.values())))
+        return ", ".join(f"{k}: {v}" for k, v in flat.items())
+    if isinstance(item, list):
+        return ", ".join(_list_item_text(v) for v in item if v is not None)
+    return str(item)
+
+
 def _flatten_record(record, prefix=""):
-    """{"a": {"b": 1}} -> {"a_b": 1}; lists are kept as readable text."""
+    """{"a": {"b": 1}} -> {"a_b": 1}; lists are kept as readable text.
+
+    A list of plain values reads "saas, b2b"; a list of objects (contacts, line
+    items) reads "a@x.com; b@y.com", one entry per object, never Python syntax.
+    An empty list is no value.
+    """
 
     out = {}
     for key, value in record.items():
@@ -391,7 +412,9 @@ def _flatten_record(record, prefix=""):
         if isinstance(value, dict):
             out.update(_flatten_record(value, f"{name}_"))
         elif isinstance(value, list):
-            out[name] = ", ".join(str(v) for v in value if v is not None)
+            items = [v for v in value if v is not None and v != ""]
+            separator = "; " if any(isinstance(v, (dict, list)) for v in items) else ", "
+            out[name] = separator.join(_list_item_text(v) for v in items) if items else None
         else:
             out[name] = value
     return out
@@ -631,8 +654,14 @@ def _derive(columns, types, grid):
     return derived, skipped
 
 
-def quality_report(columns, grid, derived, skipped=()):
-    """Data-quality findings for a parsed sheet. Reports only: nothing is changed or dropped."""
+def quality_report(columns, grid, derived, skipped=(), summary=False):
+    """Data-quality findings for a parsed sheet. Reports only: nothing is changed or dropped.
+
+    ``summary``: the grid is the long table of several count tables (Type |
+    Name | counts). Its Name column holds labels such as products and
+    countries, not companies, so repeats are checked per table instead of
+    being reported as repeated companies.
+    """
 
     rows = len(grid)
     if not rows:
@@ -658,7 +687,26 @@ def quality_report(columns, grid, derived, skipped=()):
         issues.append({"level": "warning", "code": "duplicate_rows",
                        "message": f"{dupes} row(s) repeat another row exactly (ignoring the ID column)."})
 
-    name_col = next((n for n in names if re.search(r"(company|account|organi[sz]ation|business)_?name|^name$", n)), None)
+    roles = {c["name"]: c.get("role") for c in columns}
+    label_col = next((n for n in names if roles.get(n) == "label"), None)
+    part_col = next((n for n in names if roles.get(n) == "partition"), None)
+    if summary and label_col and part_col:
+        i, j = names.index(label_col), names.index(part_col)
+        seen, twice = set(), []
+        for row in grid:
+            if not row[i]:
+                continue
+            key = (row[j].strip().lower(), row[i].strip().lower())
+            if key in seen and (row[j], row[i]) not in twice:
+                twice.append((row[j], row[i]))
+            seen.add(key)
+        if twice:
+            listed = ", ".join(f"'{name}' ({kind})" for kind, name in twice[:5])
+            issues.append({"level": "warning", "code": "repeated_labels", "columns": [label_col],
+                           "message": f"{len(twice)} label(s) appear more than once within the same table: {listed}. "
+                                      "Both rows are kept as in the file; check which count is right."})
+    name_col = None if summary else next(
+        (n for n in names if re.search(r"(company|account|organi[sz]ation|business)_?name|^name$", n)), None)
     country_col = next((n for n in names if n == "country" or n.endswith("_country")), None)
     if name_col:
         i = names.index(name_col)
@@ -853,6 +901,14 @@ def _title_rows(rows):
     # Width up to the last filled cell: Excel rows arrive padded to the read limit,
     # which would otherwise make every real header look "narrow".
     width = max((max((i for i, cell in enumerate(row) if cell != ""), default=-1) + 1) for row in rows)
+    if width == 2 and len(rows) >= 3:
+        # A two-column table: a lone cell above it is a title only when it reads like one
+        # ('Monthly regional report') and the next two rows are complete.
+        cells = [c for c in rows[0] if c != ""]
+        complete = all(sum(1 for c in row if c != "") == 2 for row in rows[1:3])
+        if len(cells) == 1 and complete and len(cells[0]) >= 15 and len(cells[0].split()) >= 3:
+            return 1
+        return 0
     if width < 3:
         return 0
     needed = (width + 1) // 2
@@ -963,6 +1019,9 @@ def _long_table(raw, structure):
             "row_kind": raw.get("row_kind") or "row", "column_letters": [None] * len(header),
             "column_sources": [{t["title"]: t["range"] for t in tables}, None] + [letters.get(m) for m in measures],
             "source_ranges": ranges, "section": None, "tables": tables, "totals": totals,
+            # What each column of the long table is: Type says which table a row is from, Name is
+            # that table's label (a product, a country ...), never a company name.
+            "column_roles": ["partition", "label"] + ["measure"] * len(measures),
             "structure": {"sections": [_section_summary(x) for x in structure["sections"]],
                           "machine_header_row": structure.get("machine_header_row"),
                           "derived_columns": structure.get("derived_columns") or [],
@@ -1191,7 +1250,10 @@ def _standardize(table):
     for i, sources in enumerate(column_sources):
         if sources and i < len(column_info):
             column_info[i]["sources"] = sources  # {table title: column letter in the file}
-    quality = quality_report(column_info, grid, derived, skipped)
+    for i, role in enumerate(table.get("column_roles") or []):
+        if role and i < len(column_info):
+            column_info[i]["role"] = role
+    quality = quality_report(column_info, grid, derived, skipped, summary=bool(table.get("tables")))
     for extra in derived:
         column_info.append({"name": extra["name"], "original": f"derived from {extra['source']}",
                             "type": extra["type"], "derived_from": extra["source"],
@@ -1408,7 +1470,39 @@ def table_shape(columns, documents, tables=None):
         labels = [doc.get(dims[0]) for doc in documents if doc.get(dims[0]) not in (None, "")]
         if labels and len(labels) == len(documents) and len(set(map(str, labels))) == len(labels):
             shape.update(kind="summary", dimension=dims[0])
+            return shape
+    if _is_cross_tab(columns, dims, measures, documents):
+        # e.g. Technology | Category | Country | #Company: each row counts the companies for one
+        # combination of labels. Still no company names in it.
+        shape.update(kind="summary", dimension=None, cross_tab=True, grain=dims,
+                     count_measures=[m for m in measures if COUNT_FIELD.search(m)])
     return shape
+
+
+# A number column that counts entities ('companies', '#Company' -> company_count, 'number_of_contacts').
+COUNT_FIELD = re.compile(r"(^|_)(count|counts|companies|contacts|accounts|customers|users|installs|installations|"
+                         r"records|organi[sz]ations|businesses|firms|leads)$|^(c_)?number_of_|^num_|^no_of_|^total_"
+                         r"(companies|contacts|accounts|customers|users|records)")
+# A column that identifies one entity: its presence means rows are individual records.
+ENTITY_FIELD = re.compile(r"((company|account|organi[sz]ation|business|customer|firm|employer|contact|person|full|"
+                          r"first|last)_?name$|^name$|^company$|^account$|e_?mail|phone|website|(^|_)url$|domain|"
+                          r"(^|_)id$|linkedin)")
+
+
+def _is_cross_tab(columns, dims, measures, documents):
+    """A pre-aggregated table with several label columns and a count column.
+
+    True when some measure counts entities (by its name), no column names an
+    individual entity (company name, e-mail, id ...) and the label columns
+    together identify (almost) every row: one row per combination of labels.
+    """
+
+    if len(dims) < 2 or not documents or not any(COUNT_FIELD.search(m) for m in measures):
+        return False
+    if any(ENTITY_FIELD.search(c["name"]) for c in columns if not c.get("derived_from")):
+        return False
+    combos = {tuple(str(doc.get(d, "")) for d in dims) for doc in documents}
+    return len(combos) >= 0.98 * len(documents)
 
 
 def _roles(columns):
@@ -1717,7 +1811,8 @@ def _save_import(filename, content, actor, parsed, *, name, label, description, 
                 "filename": filename,
                 "sheet": parsed["sheet"],
                 "columns": [{"name": c["name"], "type": c["type"], "original": c.get("original") or c["name"],
-                             "source_column": c.get("source_column")}
+                             "source_column": c.get("source_column"),
+                             **({"role": c["role"]} if c.get("role") else {})}
                             for c in parsed["columns"]],
                 # Which table of the sheet this is, when the sheet holds several (lineage).
                 "section": section,

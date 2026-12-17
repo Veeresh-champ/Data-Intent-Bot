@@ -9,7 +9,13 @@ import { LoadState, useApi } from "@/components/tools/shared";
 type Kpi = { id: string; label: string; value: number; format: string; field?: string; note?: string };
 type Related = {
   dataset: string; label: string; strength: "strong" | "weak";
-  links: { meaning: string; fields: string[]; shared_values: number }[];
+  links: {
+    meaning: string; fields: string[]; shared_values: number;
+    /** Share of this dataset's / the other dataset's distinct key values that match. */
+    coverage?: { this: number; other: number };
+    cardinality?: "one-to-one" | "one-to-many" | "many-to-one" | "many-to-many";
+    note?: string;
+  }[];
   shared_dimensions: string[];
 };
 type Extras = {
@@ -18,6 +24,8 @@ type Extras = {
   related: Related[];
   mapping: { version?: number; status?: string } | null;
 };
+
+const pct = (share: number) => `${Math.round(share * 100)}%`;
 
 function fmt(value: number) {
   return Math.abs(value) >= 1000 || Number.isInteger(value)
@@ -62,10 +70,17 @@ export function DatacardExtras({ name, onAsk }: { name: string; onAsk: (q: strin
             <li key={r.dataset} data-strength={r.strength}>
               <span className="dcx-related__name">{r.label} <code>{r.dataset}</code></span>
               <span className="dcx-related__why">
-                {r.links.map((l) => `${l.shared_values.toLocaleString()} shared ${l.meaning.toLowerCase()} values`).join(" · ")}
+                {r.links.map((l) => `${l.shared_values.toLocaleString()} shared ${l.meaning.toLowerCase()} values`
+                  + (l.coverage ? ` (${pct(l.coverage.this)} of this dataset, ${pct(l.coverage.other)} of ${r.dataset})` : "")
+                  + (l.cardinality ? `, ${l.cardinality}` : "")).join(" · ")}
                 {r.links.length > 0 && r.shared_dimensions.length > 0 ? " · " : ""}
                 {r.shared_dimensions.length > 0 && `also has ${r.shared_dimensions.join(", ").toLowerCase()}`}
               </span>
+              {r.links.filter((l) => l.note).map((l) => (
+                <span key={l.meaning} className="dcx-related__why" data-warn={l.cardinality === "many-to-many" ? "1" : undefined}>
+                  {l.note} Not combined automatically.
+                </span>
+              ))}
               {r.links[0] && (
                 <button type="button" className="dcx-drill" onClick={() => onAsk(`Which ${r.links[0].meaning.toLowerCase()} values appear in both ${name} and ${r.dataset}?`)}>
                   <MessageSquarePlus size={12} /> Compare

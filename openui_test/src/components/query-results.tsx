@@ -10,6 +10,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Download,
+  Filter,
   Layers,
   ListPlus,
   Search,
@@ -20,6 +21,7 @@ import {
   Users,
 } from "lucide-react";
 
+import { applyColumnFilters } from "@/lib/column-filter";
 import { csvCell } from "@/lib/csv";
 
 /**
@@ -85,7 +87,12 @@ export function KpiStatCards({ cards }: { cards: KpiCard[] }) {
 }
 
 /** Follow-up chips. Questions go through the chat's own send (same thread, same /api/chat). */
-export function FollowUpSuggestions({ items, onExport }: { items: FollowUp[]; onExport?: () => void }) {
+export function FollowUpSuggestions({ items, onExport, exportNote }: {
+  items: FollowUp[];
+  onExport?: () => void;
+  /** Set when the chat holds only part of the result: says which rows the download has. */
+  exportNote?: string;
+}) {
   const processMessage = useThread((s) => s.processMessage);
   const isRunning = useThread((s) => s.isRunning);
   const visible = items.filter((item) => item.kind === "ask" || onExport);
@@ -99,14 +106,14 @@ export function FollowUpSuggestions({ items, onExport }: { items: FollowUp[]; on
           type="button"
           className="qr-suggestion"
           disabled={item.kind === "ask" && isRunning}
-          title={item.kind === "ask" ? item.question : "Download these rows as CSV"}
+          title={item.kind === "ask" ? item.question : exportNote ?? "Download these rows as CSV"}
           onClick={() => {
             if (item.kind === "export") onExport?.();
             else void processMessage({ role: "user", content: item.question });
           }}
         >
           {item.kind === "export" ? <Download size={13} aria-hidden="true" /> : <ListPlus size={13} aria-hidden="true" />}
-          {item.label}
+          {item.kind === "export" && exportNote ? `${item.label} (shown rows)` : item.label}
         </button>
       ))}
     </div>
@@ -165,24 +172,30 @@ export function ResultsTable({
   const [sort, setSort] = useState<Sort>(null);
   const [page, setPage] = useState(0);
   const [size, setSize] = useState(PAGE_SIZES[0]);
+  // Per-column filters: "contains" for text, >100 / <=5 / 10-20 / =42 for numbers.
+  const [showFilters, setShowFilters] = useState(false);
+  const [columnFilters, setColumnFilters] = useState<Record<string, string>>({});
+  const activeFilters = Object.values(columnFilters).filter((value) => value.trim()).length;
 
-  const filtered = useMemo(() => {
-    const needle = query.trim().toLowerCase();
-    const matched = needle
-      ? rows.filter((row) => columns.some((column) => formatValue(row[column]).toLowerCase().includes(needle)))
-      : rows;
-    if (!sort) return matched;
-    const sorted = [...matched].sort((a, b) => compare(a[sort.column], b[sort.column]));
-    return sort.direction === "desc" ? sorted.reverse() : sorted;
-  }, [rows, columns, query, sort]);
-
-  const pages = Math.max(1, Math.ceil(filtered.length / size));
-  const current = Math.min(page, pages - 1);
-  const shown = filtered.slice(current * size, current * size + size);
   const numeric = useMemo(
     () => new Set(columns.filter((c) => rows.some((r) => typeof r[c] === "number") && rows.every((r) => r[c] == null || typeof r[c] === "number"))),
     [columns, rows],
   );
+
+  const filtered = useMemo(() => {
+    const needle = query.trim().toLowerCase();
+    const byColumn = applyColumnFilters(rows, columnFilters, numeric, formatValue);
+    const matched = needle
+      ? byColumn.filter((row) => columns.some((column) => formatValue(row[column]).toLowerCase().includes(needle)))
+      : byColumn;
+    if (!sort) return matched;
+    const sorted = [...matched].sort((a, b) => compare(a[sort.column], b[sort.column]));
+    return sort.direction === "desc" ? sorted.reverse() : sorted;
+  }, [rows, columns, query, sort, columnFilters, numeric]);
+
+  const pages = Math.max(1, Math.ceil(filtered.length / size));
+  const current = Math.min(page, pages - 1);
+  const shown = filtered.slice(current * size, current * size + size);
 
   if (!rows.length) {
     return <p className="qr-table__empty" role="status">This query returned no rows.</p>;
@@ -220,6 +233,19 @@ export function ResultsTable({
           {totalRows !== undefined && totalRows > rows.length ? ` (first ${rows.length} of ${totalRows.toLocaleString()})` : ""}
           {truncated ? " · result limit reached" : ""}
         </span>
+        <button
+          type="button"
+          className="qr-table__export qr-table__filters-toggle"
+          aria-pressed={showFilters}
+          onClick={() => {
+            if (showFilters) setColumnFilters({});
+            setShowFilters(!showFilters);
+            setPage(0);
+          }}
+          title={showFilters ? "Hide and clear the column filters" : "Filter each column: text contains, or >100, <=5, 10-20 for numbers"}
+        >
+          <Filter size={14} aria-hidden="true" /> {activeFilters ? `Filters (${activeFilters})` : "Filter columns"}
+        </button>
         <button type="button" className="qr-table__export" onClick={() => downloadRowsCsv(filtered, filename)}>
           <Download size={14} aria-hidden="true" /> CSV
         </button>
@@ -242,6 +268,19 @@ export function ResultsTable({
                       {column}
                       {active ? (sort.direction === "asc" ? <ArrowUp size={12} /> : <ArrowDown size={12} />) : <ArrowUpDown size={12} className="qr-table__sort-idle" />}
                     </button>
+                    {showFilters && (
+                      <input
+                        className="qr-table__column-filter"
+                        type="text"
+                        value={columnFilters[column] ?? ""}
+                        placeholder={numeric.has(column) ? ">100, 10-20" : "contains"}
+                        aria-label={`Filter ${column}`}
+                        onChange={(event) => {
+                          setColumnFilters((prev) => ({ ...prev, [column]: event.target.value }));
+                          setPage(0);
+                        }}
+                      />
+                    )}
                   </th>
                 );
               })}
@@ -250,7 +289,9 @@ export function ResultsTable({
           <tbody>
             {shown.length === 0 ? (
               <tr>
-                <td colSpan={columns.length} className="qr-table__nomatch">No rows match &ldquo;{query}&rdquo;.</td>
+                <td colSpan={columns.length} className="qr-table__nomatch">
+                  {query.trim() ? <>No rows match &ldquo;{query}&rdquo;{activeFilters ? " and the column filters" : ""}.</> : "No rows match the column filters."}
+                </td>
               </tr>
             ) : (
               shown.map((row, index) => (

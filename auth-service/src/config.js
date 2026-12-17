@@ -66,6 +66,26 @@ export function parseSender(value) {
   return { name: match[1]?.trim() || "Intent Bot", email: match[2] };
 }
 
+/** The MCP resource identifier: an https URL (http only on loopback), no query or fragment. */
+export function mcpResource(value) {
+  const text = String(value ?? "").trim();
+  if (!text) return null;
+  let url;
+  try {
+    url = new URL(text);
+  } catch {
+    throw new Error("MCP_RESOURCE_URL must be a full URL, e.g. https://api.example.com/api/mcp");
+  }
+  const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+  if (url.protocol !== "https:" && !(url.protocol === "http:" && loopback)) {
+    throw new Error("MCP_RESOURCE_URL must use https (http is allowed only on localhost)");
+  }
+  if (url.search || url.hash || url.username || url.password) {
+    throw new Error("MCP_RESOURCE_URL must not contain a query, fragment or credentials");
+  }
+  return url.href.replace(/\/$/, "");
+}
+
 export function loadConfig() {
   const secret = required("BETTER_AUTH_SECRET");
   if (secret.length < 32) {
@@ -116,6 +136,14 @@ export function loadConfig() {
     // Minutes an emailed verification or password-reset link stays valid.
     verificationMinutes: int("VERIFICATION_LINK_MINUTES", 60),
     passwordResetMinutes: int("PASSWORD_RESET_MINUTES", 30),
+    // MCP_RESOURCE_URL: the backend's MCP endpoint (e.g. https://api.example.com/api/mcp).
+    // When set, MCP clients (Claude, ChatGPT, Cursor, VS Code ...) can sign in with
+    // OAuth 2.1 (Better Auth's official mcp() plugin): they register themselves,
+    // the person signs in here and approves the client, and the client gets a
+    // short-lived token bound to that endpoint. Unset: OAuth for MCP is off.
+    mcpResource: mcpResource(process.env.MCP_RESOURCE_URL),
+    // Lifetime of an MCP access token; clients renew it with their refresh token.
+    mcpAccessTokenMinutes: int("MCP_ACCESS_TOKEN_MINUTES", 15),
   };
   // Emailed links (verify your address, forgot password, invitations) need a
   // way to send mail. Outside production, without SMTP, they are printed in

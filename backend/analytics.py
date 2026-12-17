@@ -1032,12 +1032,19 @@ def _summary_card(collection, rows):
             f"rank #{position.get(focus, '?')} of {len(ranking):,} {dim_word} values." if focus else
             f"{_short(total)} {m_word} across {len(ranking):,} {dim_word} values; {leader} leads with "
             f"{lead_value / total:.0%}.")
+    # The other Types describe the whole file. They are never this row's own breakdown: the file does
+    # not say how many of Workday's companies are in the United States, so the headline must not
+    # read as if it did.
+    whose = f"not only {focus}" if focus else f"not per {_singular(dim_word)}"
     if profile:
-        lead += " Across the file, " + m_word + " are most often in " + ", ".join(
-            f"{b['rows'][0]['label']} ({b['title']}, {b['rows'][0]['share']:.0%})" for b in profile[:4]) + "."
-    return {"headline": lead, "stats": stats, "insights": insights, "profile": profile,
-            "profile_note": ("Each panel is another Type in the same dataset, shown as share of its own total. "
-                             "The file does not split these counts per row of this Type.") if profile else None}
+        lead += (f" Separately, for all {m_word} in the file ({whose}): " + ", ".join(
+            f"{b['rows'][0]['label']} leads {b['title']} ({b['rows'][0]['share']:.0%})" for b in profile[:4]) + ".")
+    note = None
+    if profile:
+        counts = f"{focus}'s counts" if focus else "these counts"
+        note = (f"Each panel is another Type in the same file and covers all {m_word} in it, {whose}. "
+                f"The file does not split {counts} by these breakdowns, so their shares must not be applied to it.")
+    return {"headline": lead, "stats": stats, "insights": insights, "profile": profile, "profile_note": note}
 
 
 def _singular(word):

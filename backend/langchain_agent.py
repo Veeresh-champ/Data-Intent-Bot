@@ -213,6 +213,15 @@ def _shape_note(meta):
             "To find a product or vendor use a case-insensitive $regex on 'name' within its type (so 'Workday' "
             "also finds 'Workday Payroll') and return every matching row. Rows are aggregate counts, not "
             "individual companies")
+    elif shape.get("kind") == "summary" and shape.get("cross_tab"):
+        grain = [originals.get(d, d) for d in shape.get("grain") or []]
+        counts = shape.get("count_measures") or shape.get("measures") or []
+        parts.append(
+            f"SUMMARY cross-tab: each row is a pre-aggregated count for one combination of {', '.join(grain)} "
+            f"(count fields: {', '.join(counts)}). Rows are aggregate counts, not individual companies or people: "
+            "never list company names from it. To answer 'how many' $match the asked labels and $sum the count "
+            "field. Adding counts across different values of a product/technology/category field can count the "
+            "same company more than once, so rank those values instead of adding them up")
     elif shape.get("kind") == "summary":
         dim = shape["dimension"]
         parts.append(f"SUMMARY table: one row per {originals.get(dim, dim)} (field {dim}); count fields: "
@@ -250,7 +259,11 @@ def verified_context(query, rows):
         lines.append(f"- {card.get('title')} ({card.get('value')}; {card.get('detail')})")
     for block in (analysis.get("profile") or [])[:5]:
         top = ", ".join(f"{r['label']} {r['share']:.0%}" for r in block["rows"][:3])
-        lines.append(f"- Separate table '{block['title']}' of the same file (share of its own total): {top}")
+        lines.append(f"- Separate table '{block['title']}' of the same file, covering ALL rows of the file "
+                     f"(share of its own total): {top}")
+    if analysis.get("profile"):
+        lines.append("- Rule: the separate tables are not a breakdown of the answer's rows. Never apply their "
+                     "shares to the answer (e.g. never say what share of one product's companies are in a country).")
     if not lines:
         return ""
     return ("\nVerified context (calculated from the same data; quote, do not recalculate):\n"

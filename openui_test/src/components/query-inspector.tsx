@@ -243,13 +243,22 @@ function ResultWorkspace({ args, result }: { args: QueryArgs; result: QueryResul
   const rows = result.preview ?? [];
   const filename = `${args.collection ?? "results"}.csv`;
   const source = result.provenance?.datasets?.[0]?.label ?? args.collection;
+  // The chat carries at most the first rows of a result; a download must not pass them off as all of it.
+  const total = typeof result.rows_returned === "number" ? result.rows_returned : rows.length;
+  const partial = Boolean(result.truncated) || total > rows.length;
   return (
     <div className="qr-workspace">
       {result.limitation && (
         <p className="qr-note" role="note"><TriangleAlert size={14} aria-hidden="true" /> {result.limitation}</p>
       )}
       <KpiStatCards cards={result.kpis ?? []} />
-      <FollowUpSuggestions items={result.follow_ups ?? []} onExport={rows.length ? () => downloadRowsCsv(rows, filename) : undefined} />
+      <FollowUpSuggestions
+        items={result.follow_ups ?? []}
+        onExport={rows.length ? () => downloadRowsCsv(rows, filename) : undefined}
+        exportNote={partial
+          ? `Downloads the ${rows.length.toLocaleString()} rows shown here, not all ${total.toLocaleString()}. Open the rows in Data explorer to export every row.`
+          : undefined}
+      />
       <div className="qr-workspace__actions">
         <button type="button" className="qr-action" aria-expanded={tableOpen} onClick={() => setTableOpen((open) => !open)}>
           <Table2 size={14} aria-hidden="true" />

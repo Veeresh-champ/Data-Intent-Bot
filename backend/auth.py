@@ -10,11 +10,16 @@ handled entirely by the Better Auth service
   conversations and datasets have a stable owner key.
 * Scripts and other agents send ``Authorization: Bearer qc-...``, a personal
   API key created in Settings. Only the SHA-256 of a key is stored.
+* MCP clients signed in with OAuth reach ``/api/mcp``, which verifies the access
+  token (``backend.mcp_auth``) and runs the tools as that person: the person is
+  passed to the in-process ``/api/agent/*`` calls through ``DELEGATED_USER``,
+  which only code in this process can set.
 
 Every resolved user carries ``role`` and ``permissions`` (see
 ``backend.permissions``); routes ask for a permission, never for a role name.
 """
 
+import contextvars
 import hashlib
 from datetime import datetime, timezone
 
@@ -26,6 +31,10 @@ from backend.db import db
 # Mirror of the Better Auth accounts: plan, usage owner key, permission overrides.
 users = db["app_users"]
 api_keys = db["app_api_keys"]
+
+# The person an in-process call is made for (set by the MCP endpoint for an
+# OAuth-verified caller, for the duration of that one request only).
+DELEGATED_USER = contextvars.ContextVar("delegated_user", default=None)
 
 # Provider-neutral session endpoints used by the frontend. /api/auth/* itself
 # is served by the auth service (the frontend proxies it there).
@@ -118,6 +127,8 @@ def require_user(request: Request):
         scheme, _, credentials = request.headers.get("authorization", "").partition(" ")
         if scheme.lower() == "bearer":
             user = resolve_api_key(credentials.strip())
+    if user is None and DELEGATED_USER.get() is not None:
+        user = dict(DELEGATED_USER.get())
     if user is None:
         raise _unauthenticated()
     return user

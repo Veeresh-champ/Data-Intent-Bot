@@ -6,6 +6,7 @@ import { useSearchParams } from "next/navigation";
 
 import { clearLocalPreferences, errorMessage, fetchAuthOptions } from "@/lib/api";
 import { markLogin, track } from "@/lib/analytics";
+import { oauthNext, signedOAuthQuery } from "@/lib/oauth";
 import { useLocalStorage, useSystemTheme } from "@/lib/use-browser";
 
 /**
@@ -187,6 +188,9 @@ function postJson(url: string, body: unknown) {
 export function AuthScreen({ initialMode }: { initialMode: AuthMode }) {
   const params = useSearchParams();
   const ids = useId();
+  // An MCP client asked for access: read its signed request before the query
+  // string is cleared, send it with the sign-in, and continue to the consent page.
+  const [oauthQuery] = useState(() => (typeof window === "undefined" ? null : signedOAuthQuery(window.location.search)));
   const systemMode = useSystemTheme();
   const [savedTheme, setSavedTheme] = useLocalStorage("queryable-chat-theme");
   const theme = savedTheme === "dark" || savedTheme === "light" ? savedTheme : systemMode;
@@ -232,8 +236,8 @@ export function AuthScreen({ initialMode }: { initialMode: AuthMode }) {
   }, [initialMode]);
 
   useEffect(() => {
-    // Drop ?error= / ?expired= from the address bar once read.
-    if (window.location.search) window.history.replaceState(null, "", window.location.pathname);
+    // Drop ?error= / ?expired= from the address bar once read (an OAuth request stays, so a reload keeps it).
+    if (window.location.search && !oauthQuery) window.history.replaceState(null, "", window.location.pathname);
 
     fetchAuthOptions()
       .then((data) => {
@@ -275,7 +279,7 @@ export function AuthScreen({ initialMode }: { initialMode: AuthMode }) {
       cancelled = true;
       if (timer) clearTimeout(timer);
     };
-  }, []);
+  }, [oauthQuery]);
 
   useEffect(() => {
     if (cooldown <= 0) return;
@@ -369,12 +373,16 @@ export function AuthScreen({ initialMode }: { initialMode: AuthMode }) {
     }
   };
 
-  const finish = (method: "password" | "passkey" | "signup" = "password") => {
+  const finish = async (method: "password" | "passkey" | "signup" = "password", response?: Response) => {
     markLogin(method);
     // A different person may have used this browser before.
     clearLocalPreferences();
-    window.location.assign("/");
+    const next = oauthQuery && response ? await oauthNext(response) : null;
+    window.location.assign(next ?? "/");
   };
+
+  // The signed OAuth request travels with every sign-in call while one is pending.
+  const withOAuth = <T extends object>(body: T) => (oauthQuery ? { ...body, oauth_query: oauthQuery } : body);
 
   // ---------------- Email + password ----------------
 
@@ -387,7 +395,7 @@ export function AuthScreen({ initialMode }: { initialMode: AuthMode }) {
   };
 
   const signInWithPassword = async () => {
-    const response = await postJson("/api/auth/sign-in/email", { email: cleanEmail, password, callbackURL: "/verify-email" });
+    const response = await postJson("/api/auth/sign-in/email", withOAuth({ email: cleanEmail, password, callbackURL: "/verify-email" }));
     if (!response.ok) {
       const body = (await response.clone().json().catch(() => ({}))) as { code?: string };
       if (body.code === "EMAIL_NOT_VERIFIED") {
@@ -404,7 +412,7 @@ export function AuthScreen({ initialMode }: { initialMode: AuthMode }) {
       if (response.status === 503) setServiceIssue("");
       return;
     }
-    finish();
+    await finish("password", response);
   };
 
   const submitPassword = async (event: FormEvent) => {
@@ -419,9 +427,9 @@ export function AuthScreen({ initialMode }: { initialMode: AuthMode }) {
     setBusy(true);
     try {
       if (isSignup) {
-        const response = await postJson("/api/auth/sign-up/email", {
+        const response = await postJson("/api/auth/sign-up/email", withOAuth({
           email: cleanEmail, password, name: name.trim() || cleanEmail.split("@")[0], callbackURL: "/verify-email",
-        });
+        }));
         if (!response.ok) {
           setError(await failMessage(response, "Could not create your account."));
           return;
@@ -429,7 +437,7 @@ export function AuthScreen({ initialMode }: { initialMode: AuthMode }) {
         const result = (await response.json().catch(() => ({}))) as { token?: string | null };
         track("signup_success", { verification_required: !result.token && verifyEmails });
         if (result.token) {
-          finish("signup");
+          await finish("signup", response);
           return;
         }
         if (verifyEmails) {
@@ -457,7 +465,7 @@ export function AuthScreen({ initialMode }: { initialMode: AuthMode }) {
     setError("");
     setRedirecting(sso);
     try {
-      const response = await postJson("/api/auth/sign-in/social", { provider: sso, callbackURL: "/", errorCallbackURL: "/auth-error" });
+      const response = await postJson("/api/auth/sign-in/social", withOAuth({ provider: sso, callbackURL: "/", errorCallbackURL: "/auth-error" }));
       const body = (await response.json().catch(() => ({}))) as { url?: string; message?: string };
       if (!response.ok || !body.url) {
         track("login_failed", { method: "sso", provider: sso, reason: "unavailable" });
@@ -483,9 +491,9 @@ export function AuthScreen({ initialMode }: { initialMode: AuthMode }) {
       const options = await fetch("/api/auth/passkey/generate-authenticate-options", { credentials: "same-origin", cache: "no-store" });
       if (!options.ok) throw new Error(await errorMessage(options, "Passkey sign-in is unavailable right now."));
       const assertion = await startAuthentication({ optionsJSON: await options.json() });
-      const response = await postJson("/api/auth/passkey/verify-authentication", { response: assertion });
+      const response = await postJson("/api/auth/passkey/verify-authentication", withOAuth({ response: assertion }));
       if (!response.ok) throw new Error(await errorMessage(response, "That passkey isn't registered for an account here."));
-      finish("passkey");
+      await finish("passkey", response);
     } catch (problem) {
       const errorName = (problem as { name?: string })?.name;
       track("login_failed", { method: "passkey", reason: errorName === "NotAllowedError" || errorName === "AbortError" ? "cancelled" : "rejected" });
@@ -512,7 +520,7 @@ export function AuthScreen({ initialMode }: { initialMode: AuthMode }) {
     : step === "verify" ? `We sent a link to ${maskEmail(cleanEmail)}. Open it to confirm your address and finish signing in.`
       : step === "forgot" ? "Enter your email address and we'll send you a link to choose a new one."
         : isSignup ? "Your own private workspace. Upload data and start asking questions."
-          : "Continue to Queryable Chatbot";
+          : oauthQuery ? "Sign in to connect your AI tool to Queryable Chatbot" : "Continue to Queryable Chatbot";
 
   return (
     <main className="qc-app auth auth-pro auth-x" data-theme={theme}>

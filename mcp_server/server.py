@@ -42,7 +42,7 @@ warnings.filterwarnings("ignore", message=r"Field 'lifespan' has an incomplete d
                         module=r"pydantic_settings\..*")
 
 from mcp.server.fastmcp import Context, FastMCP  # noqa: E402
-from mcp.types import TextContent  # noqa: E402
+from mcp.types import TextContent, ToolAnnotations  # noqa: E402
 
 from mcp_server import ui  # noqa: E402
 
@@ -81,8 +81,11 @@ def _headers(ctx: Context | None, caller_context: str | None):
         agent = info.name if info and info.name else agent
     except Exception:  # noqa: BLE001 - client info is optional
         pass
-    headers = {"X-Agent-Name": agent[:64], "X-Agent-Session": SESSION, "X-Agent-Channel": "mcp"}
     local = IN_PROCESS.get()
+    if agent == "mcp-client" and local and local.get("agent"):
+        agent = local["agent"]  # stateless HTTP: no initialize on this request, so the client's User-Agent
+    session = (local or {}).get("session") or SESSION
+    headers = {"X-Agent-Name": agent[:64], "X-Agent-Session": session, "X-Agent-Channel": "mcp"}
     if local:
         headers.update(local.get("headers") or {})
     elif API_KEY:
@@ -108,6 +111,10 @@ async def _call(method, path, ctx, caller_context=None, **kwargs):
     return response.json()
 
 
+# Every tool only reads: clients may run them without asking for write approval.
+READ_ONLY = ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False)
+
+
 def _project(project):
     return project or DEFAULT_PROJECT
 
@@ -124,7 +131,7 @@ def _with_ui(result, card):
     return content
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 async def list_datasets(ctx: Context, dataset: str | None = None, project: str | None = None) -> list:
     """List the datasets this agent can query: name, kind of records, row count and field names.
 
@@ -138,7 +145,7 @@ async def list_datasets(ctx: Context, dataset: str | None = None, project: str |
     return _with_ui(result, lambda: ui.datasets_card(result))
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 async def ask_data(question: str, ctx: Context, caller_context: str | None = None,
                    project: str | None = None) -> list:
     """Ask a plain-English question about the data (counts, lists, rankings, comparisons, filters).
@@ -154,7 +161,7 @@ async def ask_data(question: str, ctx: Context, caller_context: str | None = Non
     return _with_ui(result, lambda: ui.answer_card(question, result))
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 async def find_opportunities(ctx: Context, caller_context: str | None = None,
                              project: str | None = None) -> dict:
     """Business use cases the data supports (e.g. a pre-renewal campaign, expansion,
@@ -166,7 +173,7 @@ async def find_opportunities(ctx: Context, caller_context: str | None = None,
     return await _call("GET", "/api/agent/opportunities", ctx, caller_context, params=params)
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 async def profile_options(ctx: Context, project: str | None = None) -> dict:
     """Valid values for match_profile: industries, countries, size/revenue bands and use-case ids."""
 
@@ -174,7 +181,7 @@ async def profile_options(ctx: Context, project: str | None = None) -> dict:
     return await _call("GET", "/api/agent/profile-options", ctx, params=params)
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 async def match_profile(ctx: Context,
                         industries: list[str] | None = None,
                         countries: list[str] | None = None,
@@ -204,7 +211,7 @@ async def match_profile(ctx: Context,
     return await _call("POST", "/api/agent/match", ctx, caller_context, json=body)
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 async def inspect_dataset(dataset: str, ctx: Context, project: str | None = None) -> dict:
     """One dataset in depth: row count, source file and worksheet, data quality, and what each field
     means (semantic mapping with confidence and review status). Use it before writing questions that
@@ -215,7 +222,7 @@ async def inspect_dataset(dataset: str, ctx: Context, project: str | None = None
     return await _call("GET", f"/api/agent/datasets/{dataset}/inspect", ctx, params=params)
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 async def get_insights(dataset: str, ctx: Context, project: str | None = None) -> dict:
     """Ranked, evidence-based findings computed from every record of one dataset (concentration,
     outliers, gaps, leaders). Each finding carries its numbers; quote them, never invent new ones.
@@ -225,7 +232,7 @@ async def get_insights(dataset: str, ctx: Context, project: str | None = None) -
     return await _call("GET", "/api/agent/insights", ctx, params=params)
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 async def get_analytics(dataset: str, ctx: Context, project: str | None = None) -> dict:
     """Computed analytics for one dataset: KPIs, distributions, comparisons and the analyses the data
     supports. Analyses the data cannot support are left out rather than estimated.
@@ -235,7 +242,7 @@ async def get_analytics(dataset: str, ctx: Context, project: str | None = None) 
     return await _call("GET", "/api/agent/analytics", ctx, params=params)
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 async def get_data_provenance(query: dict, ctx: Context, project: str | None = None) -> dict:
     """Where a result came from. Pass the exact `query` object an ask_data answer returned. Returns the
     dataset, file, worksheet, original column names, filters, calculation, mapping version and the real

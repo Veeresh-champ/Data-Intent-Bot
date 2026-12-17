@@ -249,7 +249,10 @@ def test_answer_over_a_long_table_gets_a_data_card(clients):  # noqa: F811
     assert [p["title"] for p in card["profile"]] == ["Industry", "Country"]  # file order
     country = card["profile"][1]
     assert country["rows"][0] == {"label": "United States", "value": 1200, "share": pytest.approx(1200 / 1700)}
-    assert "United States (Country" in card["headline"]
+    # The country table covers the whole file: the headline must not read as Workday's own country split.
+    assert "United States leads Country (71%)" in card["headline"]
+    assert "for all companies in the file (not only Workday)" in card["headline"]
+    assert "does not split Workday's counts" in card["profile_note"]
     ratio = next(i for i in card["insights"] if "contacts per company" in i["title"])
     assert ratio["title"].startswith("Workday: 5.6 contacts per company")
 

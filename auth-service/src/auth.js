@@ -6,7 +6,8 @@
 import { mongodbAdapter } from "@better-auth/mongo-adapter";
 import { betterAuth } from "better-auth";
 import { passkey } from "@better-auth/passkey";
-import { admin } from "better-auth/plugins";
+import { admin, jwt } from "better-auth/plugins";
+import { mcp } from "@better-auth/mcp";
 import { createAccessControl } from "better-auth/plugins/access";
 import { defaultStatements } from "better-auth/plugins/admin/access";
 
@@ -64,9 +65,41 @@ function sendInBackground(sending) {
   });
 }
 
+/**
+ * OAuth 2.1 for MCP clients (Better Auth's official mcp() plugin), only with MCP_RESOURCE_URL.
+ *
+ * - Clients register themselves (RFC 7591), as MCP clients expect; they are public
+ *   clients, so PKCE is required and no client secret is issued.
+ * - The person signs in on the normal sign-in page and approves the client on
+ *   /oauth/consent. Nothing is granted without that approval.
+ * - Access tokens are JWTs bound to the MCP endpoint (audience = MCP_RESOURCE_URL),
+ *   valid MCP_ACCESS_TOKEN_MINUTES, carrying the person's email so the backend applies
+ *   their own role and data access. Refresh tokens rotate.
+ * - /token (the session JWT endpoint) is disabled so session tokens never share the
+ *   signing key with access tokens.
+ */
+export function mcpPlugins(config) {
+  if (!config.mcpResource) return [];
+  return [
+    jwt({ disableSettingJwtHeader: true }),
+    mcp({
+      loginPage: "/login",
+      consentPage: "/oauth/consent",
+      resource: config.mcpResource,
+      allowDynamicClientRegistration: true,
+      allowUnauthenticatedClientRegistration: true,
+      // Desktop and CLI clients redirect to a loopback address, web connectors to https.
+      clientRegistrationDefaultApplicationType: "infer",
+      accessTokenExpiresIn: config.mcpAccessTokenMinutes * 60,
+      customAccessTokenClaims: ({ user }) => (user ? { email: user.email } : {}),
+    }),
+  ];
+}
+
 export function createAuth(config, db, client) {
   const mailer = createMailer(config);
   return betterAuth({
+    ...(config.mcpResource ? { disabledPaths: ["/token"] } : {}),
     appName: "Intent Bot",
     baseURL: config.frontendUrl,
     basePath: "/api/auth",
@@ -159,6 +192,9 @@ export function createAuth(config, db, client) {
         "/reset-password": { window: 60, max: 5 },
         "/send-verification-email": { window: 3600, max: 5 },
         "/passkey/verify-authentication": { window: 60, max: 10 },
+        // OAuth for MCP clients: registrations and token requests per address.
+        "/oauth2/register": { window: 3600, max: 20 },
+        "/oauth2/token": { window: 60, max: 30 },
       },
     },
     advanced: {
@@ -186,6 +222,7 @@ export function createAuth(config, db, client) {
           authenticatorSelection: { residentKey: "preferred", userVerification: "required" },
         })]
         : []),
+      ...mcpPlugins(config),
     ],
   });
 }

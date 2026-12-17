@@ -16,7 +16,7 @@ import { useLocalStorage, useSystemTheme } from "@/lib/use-browser";
  * except which message to show.
  */
 
-function Shell({ titleId, footer, children }: { titleId: string; footer: string; children: React.ReactNode }) {
+export function Shell({ titleId, footer, children }: { titleId: string; footer: string; children: React.ReactNode }) {
   const systemMode = useSystemTheme();
   const [savedTheme] = useLocalStorage("queryable-chat-theme");
   const theme = savedTheme === "dark" || savedTheme === "light" ? savedTheme : systemMode;

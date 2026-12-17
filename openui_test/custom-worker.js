@@ -87,9 +87,21 @@ async function prebuiltPage(request, env) {
 // reach the browser as they are, with their cookies: the Next.js rewrite
 // followed them on the server instead, which showed "Not found." and lost
 // the session cookie.
+// OAuth discovery for MCP clients, served by the services that own it:
+// the Better Auth issuer's metadata (RFC 8414 / OIDC, issuer path /api/auth) and
+// the MCP endpoint's protected resource metadata (RFC 9728, resource /api/mcp).
+const AUTH_DISCOVERY = new Set([
+  "/.well-known/oauth-authorization-server/api/auth",
+  "/.well-known/openid-configuration/api/auth",
+]);
+const API_DISCOVERY = new Set([
+  "/.well-known/oauth-protected-resource/api/mcp",
+  "/.well-known/oauth-protected-resource",
+]);
+
 async function authProxy(request, env) {
   const url = new URL(request.url);
-  if (!url.pathname.startsWith("/api/auth/")) return null;
+  if (!url.pathname.startsWith("/api/auth/") && !AUTH_DISCOVERY.has(url.pathname)) return null;
   const base = (String(env.AUTH_URL ?? "").trim() || DEFAULT_AUTH_URL).replace(/\/+$/, "");
   const headers = new Headers(request.headers);
   headers.delete("host");
@@ -111,7 +123,7 @@ async function authProxy(request, env) {
 // uploads work unchanged. The same-origin Origin rule above still applies.
 async function apiProxy(request, env) {
   const url = new URL(request.url);
-  if (!url.pathname.startsWith("/api/")) return null;
+  if (!url.pathname.startsWith("/api/") && !API_DISCOVERY.has(url.pathname)) return null;
   const base = (String(env.BACKEND_URL ?? "").trim() || DEFAULT_BACKEND_URL).replace(/\/+$/, "");
   // Decide on the Origin without copying the request: a copy takes over the
   // body stream, and the original could then no longer be sent (502 on writes).

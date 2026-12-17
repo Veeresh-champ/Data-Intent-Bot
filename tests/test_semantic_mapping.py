@@ -326,6 +326,9 @@ def test_card_extras_kpis_and_related_datasets(owner_client):
     assert "accounts_copy" in related
     link = related["accounts_copy"]["links"][0]
     assert related["accounts_copy"]["strength"] == "strong" and link["shared_values"] == 5
+    # 5 of 5 companies here match, 5 of 6 there; each listed once on both sides; never joined.
+    assert link["coverage"] == {"this": 1.0, "other": round(5 / 6, 3)}
+    assert link["cardinality"] == "one-to-one" and link["joined"] is False
     # Another user cannot read the card of a private dataset.
     owner_client.post("/api/auth/logout")
     _login(owner_client, OTHER)

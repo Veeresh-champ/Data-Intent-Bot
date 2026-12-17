@@ -140,6 +140,10 @@
 .qc-app .openui-agent-artifact-view__title { color: var(--qc-ink); font-weight: 650; font-size: 14px; }
 .qc-app .openui-agent-artifact-view__content > * { max-width: 1120px; margin-inline: auto; }
 
+/* Chat thread: the library caps it at 880px, which leaves result cards and previews at about half of a
+   wide screen. Use up to the same width as the full-page answer view. */
+.qc-app .openui-agent-thread-messages { max-width: min(1120px, 100%); }
+
 /* ------------------------------------------------------------ admin console */
 
 .qc-admin .qc-settings__panel { gap: 14px; }

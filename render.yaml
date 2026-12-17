@@ -65,6 +65,10 @@ services:
       # Encrypts tokens of external MCP servers (defaults to one derived from AUTH_INTERNAL_SECRET)
       - key: MCP_SECRET_KEY
         sync: false
+      # OAuth 2.1 for MCP clients on <site>/api/mcp: the public endpoint address, the same
+      # value as on intentbot-auth (e.g. https://<frontend host>/api/mcp). Empty = API keys only.
+      - key: MCP_RESOURCE_URL
+        sync: false
 
   - type: web
     name: intentbot-auth
@@ -89,6 +93,9 @@ services:
       - key: BETTER_AUTH_SECRET
         generateValue: true
       - key: AUTH_INTERNAL_SECRET
+        sync: false
+      # OAuth 2.1 for MCP clients: the same value as MCP_RESOURCE_URL on intentbot-api.
+      - key: MCP_RESOURCE_URL
         sync: false
       # true: anyone may create an account (own empty workspace); false: invite links only
       - key: SELF_SIGNUP

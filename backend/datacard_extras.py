@@ -11,6 +11,10 @@
   meaning with this one. For linking meanings (company, website, record id)
   the overlap of actual values is counted, so "related" is backed by data;
   shared dimensions (country, industry, technology) are listed as weaker links.
+  Each key link also says how much of each side matches (coverage) and its
+  cardinality (one-to-one, one-to-many, many-to-many), counted from the values.
+  Nothing is joined automatically: a link is a fact to check, and combining two
+  datasets on a many-to-many key would multiply rows.
 
 Loaded lazily when a card's "Related & KPIs" panel is opened, with
 ``max_time_ms`` on every query.
@@ -43,6 +47,34 @@ def _values(name, field):
     pipeline = [{"$match": {field: {"$nin": [None, ""]}}}, {"$limit": SAMPLE}, {"$group": {"_id": f"${field}"}}]
     return {str(v["_id"]).strip().lower() for v in read_db[name].aggregate(pipeline, maxTimeMS=MAX_MS)
             if v.get("_id") not in (None, "")}
+
+
+def _key_profile(name, field):
+    """Distinct normalised values of a key column and whether any value repeats."""
+
+    pipeline = [{"$match": {field: {"$nin": [None, ""]}}}, {"$limit": SAMPLE},
+                {"$group": {"_id": f"${field}", "n": {"$sum": 1}}}]
+    counts = {}
+    for row in read_db[name].aggregate(pipeline, maxTimeMS=MAX_MS):
+        if row.get("_id") in (None, ""):
+            continue
+        key = str(row["_id"]).strip().lower()
+        counts[key] = counts.get(key, 0) + row["n"]
+    return set(counts), any(n > 1 for n in counts.values())
+
+
+def _cardinality(mine_repeats, theirs_repeats):
+    return {(False, False): "one-to-one", (False, True): "one-to-many",
+            (True, False): "many-to-one", (True, True): "many-to-many"}[(mine_repeats, theirs_repeats)]
+
+
+def link_note(meaning, cardinality):
+    if cardinality == "many-to-many":
+        return (f"{meaning} repeats in both datasets: combining them on it would multiply rows. "
+                "Ask about each dataset separately, or aggregate one side first.")
+    if cardinality == "one-to-one":
+        return f"Each {meaning.lower()} appears once on both sides."
+    return f"One side lists each {meaning.lower()} once, the other repeats it ({cardinality})."
 
 
 def kpis(name, mapping):
@@ -89,12 +121,17 @@ def related(name, mapping, readable):
             if semantic in mine and semantic in theirs:
                 a, b = mine[semantic][0]["field"], theirs[semantic][0]["field"]
                 try:
-                    shared = len(_values(name, a) & _values(other, b))
+                    (left, left_repeats), (right, right_repeats) = _key_profile(name, a), _key_profile(other, b)
                 except Exception:  # noqa: BLE001 - a slow or missing collection is skipped
                     continue
+                shared = len(left & right)
                 if shared:
+                    cardinality = _cardinality(left_repeats, right_repeats)
                     links.append({"meaning": label_of(semantic), "fields": [a, b], "shared_values": shared,
-                                  "kind": "shared key"})
+                                  "kind": "shared key",
+                                  "coverage": {"this": round(shared / len(left), 3), "other": round(shared / len(right), 3)},
+                                  "cardinality": cardinality, "joined": False,
+                                  "note": link_note(label_of(semantic), cardinality)})
         dims = [label_of(s) for s in SHARED_DIMENSIONS if s in mine and s in theirs]
         if links or dims:
             found.append({"dataset": other, "label": (other_map.get("label") or other.replace("_", " ").title()),

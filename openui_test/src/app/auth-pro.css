@@ -470,3 +470,18 @@
 .auth[data-theme="dark"] .auth-x__badge--warn { color: #f0a85a; }
 .auth-input[readonly] { opacity: 0.75; cursor: default; }
 @media (prefers-reduced-motion: reduce) { .auth-meter__bar i { transition: none; } }
+
+/* /oauth/consent: what an MCP client may do once approved. */
+.oauth-consent__list {
+  display: grid;
+  gap: 8px;
+  margin: 4px 0 0;
+  padding: 12px 14px;
+  border: 1px solid var(--qc-line-strong);
+  border-radius: 10px;
+  list-style: none;
+  font-size: 14px;
+}
+.oauth-consent__list li { display: flex; align-items: flex-start; gap: 8px; }
+.oauth-consent__list svg { flex: none; margin-top: 3px; color: var(--qc-accent); }
+.oauth-consent__actions { display: grid; gap: 8px; }

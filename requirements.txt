@@ -19,6 +19,8 @@ openpyxl==3.1.5
 
 # MCP server for agent-to-agent connections (mcp_server/, Admin -> Agent connections)
 mcp==1.30.0
+# Verifies OAuth access tokens on /api/mcp (backend/mcp_auth.py); already needed by mcp
+PyJWT[crypto]==2.15.1
 # MCP UI resources (ui:// interactive views) in tool results, official SDK
 mcp-ui-server==1.0.0
 

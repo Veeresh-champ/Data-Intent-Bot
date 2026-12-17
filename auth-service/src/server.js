@@ -5,6 +5,8 @@
 //   /api/auth/onboarding/*         invite and password links (public, single use)
 //   /internal/*                    called only by the FastAPI backend, with AUTH_INTERNAL_SECRET
 //   /healthz                       liveness + MongoDB ping
+//   /.well-known/oauth-authorization-server/api/auth, /.well-known/openid-configuration/api/auth
+//                                  OAuth discovery for MCP clients (only with MCP_RESOURCE_URL)
 //
 // The browser reaches /api/auth/* through the Next.js proxy on the same origin.
 // /internal/* is not proxied by the frontend and also requires the shared secret.
@@ -13,6 +15,7 @@ import { createServer } from "node:http";
 import { createHash, timingSafeEqual } from "node:crypto";
 import { pathToFileURL } from "node:url";
 
+import { oauthProviderAuthServerMetadata, oauthProviderOpenIdConfigMetadata } from "@better-auth/oauth-provider";
 import { MongoClient } from "mongodb";
 
 import { createAuth, enabledProviders } from "./auth.js";
@@ -207,6 +210,15 @@ export async function createApp(baseConfig = loadConfig()) {
         user: publicUser(result.user),
         session: { id: result.session.id, expires_at: new Date(result.session.expiresAt).toISOString() },
       });
+    }
+
+    // The person behind an MCP access token (its "sub"), so the backend applies
+    // suspensions and role changes at once instead of when the token expires.
+    if (path === "/internal/user" && req.method === "GET") {
+      const id = url.searchParams.get("id") ?? "";
+      const user = id ? await authContext.internalAdapter.findUserById(id) : null;
+      if (!user) return fail(res, 404, "not_found", "User not found.");
+      return json(res, 200, { user: publicUser(user) });
     }
 
     if (path === "/internal/invites" && req.method === "GET") {
@@ -466,7 +478,20 @@ export async function createApp(baseConfig = loadConfig()) {
     /^\/api\/auth\/change-email/,
     // "Forgot password" by email needs a way to send the link.
     ...(config.emailLinks ? [] : [/^\/api\/auth\/request-password-reset/, /^\/api\/auth\/reset-password/]),
-    ...(config.selfSignup ? [] : [/^\/api\/auth\/sign-up\//])];
+    ...(config.selfSignup ? [] : [/^\/api\/auth\/sign-up\//]),
+    // OAuth (MCP clients): browsers only need the sign-in flow and their own
+    // consents. Clients register through /oauth2/register; none is created,
+    // changed or deleted from a browser session here.
+    /^\/api\/auth\/oauth2\/(create-client|update-client|delete-client|get-client$|get-clients|client\/)/];
+
+  // RFC 8414 / OIDC discovery at the root, with the issuer path (/api/auth) appended,
+  // where MCP clients look for it. Better Auth's official helpers build the answers.
+  const DISCOVERY = config.mcpResource
+    ? new Map([
+      ["/.well-known/oauth-authorization-server/api/auth", oauthProviderAuthServerMetadata(auth)],
+      ["/.well-known/openid-configuration/api/auth", oauthProviderOpenIdConfigMetadata(auth)],
+    ])
+    : new Map();
 
   async function handleBetterAuth(req, res, url) {
     if (BLOCKED.some((pattern) => pattern.test(url.pathname))) {
@@ -552,6 +577,10 @@ export async function createApp(baseConfig = loadConfig()) {
         return json(res, 200, { ok: true });
       }
       if (url.pathname.startsWith("/internal/")) return await handleInternal(req, res, url);
+      const discovery = DISCOVERY.get(url.pathname);
+      if (discovery && (req.method === "GET" || req.method === "HEAD")) {
+        return await sendWebResponse(res, await discovery(new Request(new URL(url.pathname, config.frontendUrl), { headers: headersFrom(req) })));
+      }
       if (url.pathname.startsWith("/api/auth/onboarding/")) return await handleOnboarding(req, res, url);
       if (url.pathname.startsWith("/api/auth/")) return await handleBetterAuth(req, res, url);
       return fail(res, 404, "not_found", "Not found.");

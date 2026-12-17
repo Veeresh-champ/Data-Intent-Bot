@@ -85,6 +85,30 @@ def _dataset_rows(source):
     return total or None
 
 
+def _summary_meta(query):
+    """The stored metadata of the summary (pre-aggregated) dataset this query reads, or None."""
+
+    try:
+        from backend import provenance
+        from backend.db import db
+
+        names = provenance.datasets_in(query) if isinstance(query, dict) else []
+        if len(names) != 1:
+            return None
+        meta = db["app_datasets"].find_one({"name": names[0]}, {"name": 1, "label": 1, "shape": 1, "tables": 1,
+                                                                 "columns": 1})
+    except Exception:  # noqa: BLE001 - without metadata the generic cards and suggestions apply
+        return None
+    return meta if meta and (meta.get("shape") or {}).get("kind") == "summary" else None
+
+
+def _label_of(row, shape):
+    for key in ("name", shape.get("dimension"), "_id"):
+        if key and isinstance(row.get(key), (str, int, float)) and row.get(key) != "":
+            return row[key]
+    return None
+
+
 def kpis(query, rows, truncated=False, source=None):
     """Up to four cards: real values from the answer's rows (and its dataset size)."""
 
@@ -132,6 +156,16 @@ def kpis(query, rows, truncated=False, source=None):
                       "note": partial})
 
     measure = next((key for key in numbers if key != employees), None)
+    summary = _summary_meta(query) if measure else None
+    if summary:
+        # Rows of a summary table are counts that can overlap (one company uses several products):
+        # an average or a sum of them is not a number of companies. Show the largest row instead.
+        best = max(rows, key=lambda row: row.get(measure) if _is_number(row.get(measure)) else float("-inf"))
+        label = _label_of(best, summary.get("shape") or {})
+        cards[0]["label"] = "Matching summary rows"
+        cards.append({"id": f"top:{measure}", "label": f"Highest {_label(measure)}", "value": _round(best.get(measure)),
+                      "note": f"for {label}" if label is not None else None})
+        return cards[:MAX_KPIS]
     if measure:
         values = [row[measure] for row in rows if _is_number(row.get(measure))]
         cards.append({"id": f"avg:{measure}", "label": f"Average {_label(measure)}",
@@ -145,7 +179,11 @@ def follow_ups(query, rows, truncated=False):
     rows = [row for row in (rows or []) if isinstance(row, dict)]
     if not rows or not isinstance(query, dict):
         return []
+    summary = _summary_meta(query)
+    if summary and (summary.get("shape") or {}).get("partition") == "type":
+        return _summary_follow_ups(summary, rows)
     collection = query.get("collection")
+    counts_only = bool(summary)  # summary rows are counts: an average of them is not a meaningful question
     where = f" in {collection}" if isinstance(collection, str) and collection else ""
     grouped = _grouped(query)
     numbers = _numeric_columns(rows)
@@ -162,12 +200,47 @@ def follow_ups(query, rows, truncated=False):
     if metric and not grouped:
         out.append({"kind": "ask", "label": f"Top five by {_label(metric)}",
                     "question": f"Which 5 records{where} with the same filters have the highest {_label(metric)}?"})
-        out.append({"kind": "ask", "label": f"Average {_label(metric)}",
-                    "question": (f"What is the average {_label(metric)} per {_label(category)} for these records{where}?"
-                                 if category else f"What is the average {_label(metric)} for these records{where}?")})
+        if not counts_only:
+            out.append({"kind": "ask", "label": f"Average {_label(metric)}",
+                        "question": (f"What is the average {_label(metric)} per {_label(category)} for these "
+                                     f"records{where}?" if category else
+                                     f"What is the average {_label(metric)} for these records{where}?")})
     if category:
         measure = _label(metric) if metric else "the number of records"
         out.append({"kind": "ask", "label": "Generate a chart",
                     "question": f"Show a chart of {measure} by {_label(category)} for these records{where}."})
+    out.append({"kind": "export", "label": "Export results"})
+    return out[:MAX_FOLLOW_UPS]
+
+
+def _summary_follow_ups(meta, rows):
+    """Next questions for a file of separate count tables (Type | Name | counts).
+
+    Only questions the file can answer: rankings within one table, the
+    file's other tables on their own, and a comparison of named rows. No
+    'average per type' or cross-table questions (they would combine tables).
+    """
+
+    shape = meta.get("shape") or {}
+    originals = {c.get("name"): c.get("original") or c.get("name") for c in meta.get("columns") or []}
+    measures = [m for m in shape.get("measures") or [] if m not in ("type", "name")]
+    measure = str(originals.get(measures[0], measures[0])).lower() if measures else "count"
+    label = meta.get("label") or meta.get("name")
+    kinds = [r.get("type") for r in rows if isinstance(r.get("type"), str)]
+    kind = max(set(kinds), key=kinds.count) if kinds else None
+    names = [r.get("name") for r in rows if isinstance(r.get("name"), str) and (not kind or r.get("type") == kind)]
+    out = []
+    if kind:
+        out.append({"kind": "ask", "label": f"Top 10 {kind}",
+                    "question": f"Which 10 {kind} values have the most {measure} in {label}?"})
+    if len(names) == 1 and kind:
+        out.append({"kind": "ask", "label": f"Compare {names[0]}",
+                    "question": f"Compare {names[0]} with the 5 largest {kind} values by {measure} in {label}."})
+    elif len(names) > 1:
+        out.append({"kind": "ask", "label": "Chart these rows",
+                    "question": f"Show a bar chart of {measure} for {', '.join(names[:6])} in {label}."})
+    for other in [t.get("type") for t in meta.get("tables") or [] if t.get("type") and t.get("type") != kind][:2]:
+        out.append({"kind": "ask", "label": f"{other} breakdown",
+                    "question": f"Show the {other} breakdown of {measure} in {label}."})
     out.append({"kind": "export", "label": "Export results"})
     return out[:MAX_FOLLOW_UPS]

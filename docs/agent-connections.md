@@ -70,7 +70,58 @@ python -m scripts.agent_accuracy_check        # answers vs. the database, exits 
 
 Then open **Admin → Agent connections** to see what the agents asked.
 
-### Connect Claude Desktop (MCP)
+### Remote MCP endpoint: `<site>/api/mcp` (how hosted MCP servers work)
+
+One HTTPS endpoint on the product's own address, the way GitHub, Atlassian, Stripe
+or Linear offer MCP. Nothing is installed on the caller's side, there is no shared
+service account, and every call runs as the person who connected.
+
+| | |
+|---|---|
+| Transport | Streamable HTTP, stateless, JSON responses (any API instance answers; scales out) |
+| Sign-in | **OAuth 2.1** (with `MCP_RESOURCE_URL`) or a **personal API key** `qc-...` |
+| Tools | 9 read-only tools (`readOnlyHint`), the same `/api/agent/*` checks as the app: role, projects, PII masking, read-only query validator |
+| Limits | `MCP_REQUESTS_PER_MINUTE` per person (default 120), plus the chat limit on questions |
+| Audit | every tool call in Admin → Agent connections (person, client, tool, outcome, latency) |
+| Off switch | `MCP_ENDPOINT_ENABLED=false` |
+
+**OAuth 2.1 (recommended for people).** Set `MCP_RESOURCE_URL` to the public endpoint,
+e.g. `https://your-site.example/api/mcp`, on **both** the backend and the auth service.
+The auth service then runs Better Auth's official `@better-auth/mcp` plugin. What a client does:
+
+1. `POST /api/mcp` without a token → `401` with
+   `WWW-Authenticate: Bearer resource_metadata="<site>/.well-known/oauth-protected-resource/api/mcp"` (RFC 9728).
+2. That document names the authorization server `<site>/api/auth`; its metadata is at
+   `<site>/.well-known/oauth-authorization-server/api/auth` (RFC 8414).
+3. The client registers itself (`/api/auth/oauth2/register`, RFC 7591; public client, no secret).
+4. The person's browser opens the sign-in page, then **/oauth/consent** ("Allow Claude Code to use your data?").
+5. The client exchanges the code with **PKCE (S256)** and `resource=<endpoint>` (RFC 8707) for a
+   **15-minute** access token (`MCP_ACCESS_TOKEN_MINUTES`) bound to this endpoint, plus a rotating refresh token.
+
+The backend checks each token: EdDSA signature against the auth service's JWKS,
+`typ=at+jwt`, `azp`, issuer, audience = the endpoint, and expiry. It also looks up the person, so a
+suspension applies within `AUTH_SESSION_CACHE_SECONDS` (10 s), not when the token expires.
+A token works only on `/api/mcp`, never on the REST API.
+
+Connect a client (production address shown; locally use `http://127.0.0.1:8000/api/mcp`):
+
+```bash
+# Claude Code: OAuth opens the browser on first use
+claude mcp add --transport http queryable https://your-site.example/api/mcp
+# Or with a personal API key (scripts, CI, clients without OAuth)
+claude mcp add --transport http queryable https://your-site.example/api/mcp --header "Authorization: Bearer qc-..."
+```
+
+- Claude.ai / Claude Desktop: Settings → Connectors → Add custom connector → the URL above.
+- Cursor (`~/.cursor/mcp.json`) and VS Code (`.vscode/mcp.json`): `{"servers": {"queryable": {"type": "http", "url": "https://your-site.example/api/mcp"}}}`.
+
+Verified on 17 Dec 2026 against real servers (scratch databases). The official MCP Python
+SDK OAuth client discovered, registered, signed in, approved and called `list_datasets` and
+`ask_data`, which ran the real model. Also checked: a foreign token, wrong audience,
+expired, forged or HS256 tokens are refused (`tests/test_mcp_oauth.py`); the full flow runs in
+`auth-service/test/mcp-oauth.test.js`.
+
+### Connect Claude Desktop over stdio (local MCP server)
 
 `%APPDATA%\Claude\claude_desktop_config.json`:
 

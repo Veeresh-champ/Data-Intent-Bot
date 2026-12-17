@@ -84,6 +84,7 @@ SEMANTIC_FIELDS = {
     "percentage": ("Percentage", "measure", NUMERIC),
     "rating": ("Rating", "measure", NUMERIC),
     "review_count": ("Review count", "measure", NUMERIC),
+    "entity_count": ("Count of companies / contacts / records", "measure", NUMERIC),
     "measure": ("Numeric measure", "measure", NUMERIC),
     "date": ("Date", "date", ("date", "str")),
     "contract_expiry": ("Contract expiry", "date", ("date", "str")),
@@ -137,7 +138,11 @@ _NAME_RULES = [
     (r"(profit|net_income|income|ebitda|margin)", "profit", 0.65),
     (r"(usd|eur|gbp|inr|amount|price|value|funding|valuation)", "financial_amount", 0.55),
     (r"(growth|cagr|yoy|increase|change)", "growth_rate", 0.65),
-    (r"(percent|pct|ratio|share|rate$)", "percentage", 0.55),
+    (r"((^|_)(percent|percentage|pct|ratio|share)($|_)|(^|_)rate$)", "percentage", 0.55),
+    # How many companies / contacts / records (aggregate counts): numbers, never the names themselves.
+    (r"((^|_)(companies|contacts|accounts|organi[sz]ations|businesses|firms|leads|records|users|installs|"
+     r"installations)$|(^|_)(company|contact|account|record|user|lead)_count$|^(c_)?number_of_|^no_of_|^num_|"
+     r"^count_of_|(^|_)count$)", "entity_count", 0.7),
     (r"(review_?count|reviews?$|num_reviews)", "review_count", 0.7),
     (r"(rating|score|stars|nps)", "rating", 0.65),
     (r"(^id$|_id$|^id_|uuid|guid|^key$|_key$|^code$|_code$|^s_?no$|^sr_?no$|^no$|number$)", "record_id", 0.6),
@@ -253,6 +258,19 @@ def _share(values, test):
     return sum(1 for v in sample if test(v)) / len(sample)
 
 
+# Sales regions and compass areas: a "Name" or "Area" column of these is a region, not a company.
+REGION_WORDS = {
+    "north", "south", "east", "west", "central", "northeast", "northwest", "southeast", "southwest",
+    "north east", "north west", "south east", "south west", "mid west", "midwest", "north central", "south central",
+    "emea", "apac", "apj", "latam", "amer", "americas", "noram", "nam", "na", "eu", "europe", "asia", "asia pacific",
+    "africa", "middle east", "mea", "oceania", "nordics", "dach", "benelux", "anz", "global", "international",
+}
+
+
+def _region_word(text):
+    return re.sub(r"[\s_-]+", " ", text.strip().lower()) in REGION_WORDS
+
+
 def value_evidence(values, kind):
     """Semantic hints from the values themselves: [(semantic, confidence, reason)]."""
 
@@ -275,6 +293,9 @@ def value_evidence(values, kind):
         cities = _share(texts, lambda t: (geo_lookup(t) or ("",))[0] == "city")
         if cities >= 0.8:
             found.append(("city", 0.8, f"{cities:.0%} of values are recognised cities"))
+        regions = _share(texts, _region_word)
+        if regions >= 0.8:
+            found.append(("region", 0.85, f"{regions:.0%} of values are region names (e.g. North, EMEA, APAC)"))
         tech = _share(texts, lambda t: bool(_TECH_RE.search(t)))
         if tech >= 0.5:
             found.append(("technology", 0.6 + min(0.3, (tech - 0.5) * 0.6),
@@ -313,6 +334,8 @@ def suggest_column(column, values, rows):
 
     name, kind = column["name"], column.get("type") or "str"
     stats = profile_column(name, values, rows)
+    if column.get("role") in ("partition", "label"):
+        return _role_suggestion(column, values, stats)
     reasons = []
     evidence = value_evidence(values, kind)
     names = [(s, c) for s, c in _name_matches(name, column.get("original")) if _fits(s, kind)]
@@ -347,6 +370,15 @@ def suggest_column(column, values, rows):
     elif "record_id" in candidates and stats["uniqueness"] < 0.9:
         candidates["record_id"][0] -= 0.25
         candidates["record_id"][1].append(f"only {stats['uniqueness']:.0%} of values are distinct")
+
+    # A bare "Name" column is a company only if its values behave like names: a handful of
+    # values repeating across many rows is a category (tier, team, status), so ask a person.
+    bare = re.sub(r"[^a-z]", "", str(column.get("original") or name).lower()) == "name"
+    if (bare and "company_name" in candidates and stats["filled"] >= 10 and stats["distinct"] <= 10
+            and stats["uniqueness"] < 0.5):
+        candidates["company_name"][0] -= 0.25
+        candidates["company_name"][1].append(
+            f"but only {stats['distinct']} distinct value(s) repeat across {stats['filled']} rows, like a category")
 
     if column.get("derived_from"):
         reasons.append(f"numbers read from the text column '{column['derived_from']}'")
@@ -395,6 +427,31 @@ def suggest_column(column, values, rows):
         "derived_from": column.get("derived_from"),
         "stats": stats,
     }
+
+
+def _role_suggestion(column, values, stats):
+    """Type / Name of a long table built from several count tables: their meaning is known from the layout.
+
+    Name holds each table's labels (software products, countries, industries,
+    size bands ...), so it is never suggested as a company name.
+    """
+
+    partition = column.get("role") == "partition"
+    semantic = "category" if partition else "dimension"
+    reason = ("says which of the file's separate count tables the row belongs to (e.g. software, country)"
+              if partition else
+              "the label of each row in its own count table (a product, country, industry ...), not a company name")
+    samples = []
+    for value in values:
+        if value not in (None, "") and value not in samples:
+            samples.append(value)
+        if len(samples) >= SAMPLE_VALUES:
+            break
+    return {"field": column["name"], "original": column.get("original") or column["name"],
+            "data_type": column.get("type") or "str", "semantic": semantic, "label": label_of(semantic),
+            "category": category_of(semantic), "confidence": 0.95, "reasons": ["from the file layout: " + reason],
+            "samples": [_jsonable(v) for v in samples], "status": "suggested", "pii": False,
+            "derived_from": None, "stats": stats}
 
 
 def _jsonable(value):

@@ -51,6 +51,11 @@ const nextConfig: NextConfig = {
       { source: "/.well-known/agent-card.json", destination: `${BACKEND_URL}/.well-known/agent-card.json` },
       { source: "/.well-known/agent.json", destination: `${BACKEND_URL}/.well-known/agent.json` },
       { source: "/a2a", destination: `${BACKEND_URL}/a2a` },
+      // OAuth discovery for MCP clients (sign-in to /api/mcp).
+      { source: "/.well-known/oauth-authorization-server/api/auth", destination: `${AUTH_URL}/.well-known/oauth-authorization-server/api/auth` },
+      { source: "/.well-known/openid-configuration/api/auth", destination: `${AUTH_URL}/.well-known/openid-configuration/api/auth` },
+      { source: "/.well-known/oauth-protected-resource/api/mcp", destination: `${BACKEND_URL}/.well-known/oauth-protected-resource/api/mcp` },
+      { source: "/.well-known/oauth-protected-resource", destination: `${BACKEND_URL}/.well-known/oauth-protected-resource` },
     ];
   },
   async headers() {

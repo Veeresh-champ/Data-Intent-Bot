@@ -687,3 +687,22 @@
 .bk-spin { animation: bk-spin 1s linear infinite; vertical-align: middle; }
 @keyframes bk-spin { to { transform: rotate(360deg); } }
 @media (max-width: 560px) { .bk-form { grid-template-columns: 1fr; } }
+
+/* Per-column filters (lib/column-filter.ts), under each header. */
+.qr-table__filters-toggle + .qr-table__export { margin-left: 0; }
+.qr-table__filters-toggle[aria-pressed="true"] { border-color: var(--qc-accent); color: var(--qc-accent); }
+.qr-table__column-filter {
+  display: block;
+  width: calc(100% - 16px);
+  min-width: 72px;
+  margin: 0 8px 8px;
+  padding: 4px 8px;
+  border: 1px solid var(--qc-line-strong);
+  border-radius: 7px;
+  background: var(--qc-bg);
+  color: var(--qc-ink);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 400;
+}
+.qr-table__column-filter:focus { outline: none; border-color: var(--qc-accent); }

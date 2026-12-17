@@ -208,15 +208,22 @@ def analyse(rows, numbers=None):
         blocks.append(current)
     # A block is a table of its own only if it has a label column (text) and at least one
     # more column; a lone numeric column after an empty one belongs to the table on its left.
-    merged = []
+    merged, alone = [], []
     for block in blocks:
         label = [row[block[0]] for row in grid[header_index + 1:header_index + 1 + TYPE_SCAN] if row[block[0]]]
-        standalone = len(block) >= 2 and label and not all(is_number(v) for v in label)
+        standalone = bool(len(block) >= 2 and label and not all(is_number(v) for v in label))
         if merged and not standalone:
             merged[-1] = merged[-1] + block
+        elif merged and not alone[-1]:
+            # The first block was a single column before an empty one: it belongs to this table.
+            merged[-1] = merged[-1] + block
+            alone[-1] = standalone
         else:
             merged.append(block)
+            alone.append(standalone)
     blocks = merged
+    if len(blocks) > 1 and machine is None and not _independent_blocks(below, blocks):
+        blocks = [sorted(c for block in blocks for c in block)]  # one table with an empty column
     empty_columns = [column_letter(c) for c in usable if c not in occupied
                      and c < (occupied[-1] if occupied else 0)]
     if not blocks:
@@ -250,6 +257,24 @@ def analyse(rows, numbers=None):
                     + ". Each is kept separate; no relationship between them is assumed."})
     return {"sections": sections, "machine_header_row": numbers[machine] if machine is not None else None,
             "derived_columns": derived_log, "title_rows": titles, "log": log}
+
+
+def _independent_blocks(below, blocks):
+    """Whether column blocks split by empty columns are separate tables, not one table with a gap.
+
+    Separate tables repeat measure headers (each breakdown has its own
+    'Companies' column) or end on different rows (a 555-row software list
+    beside a 10-row country list). One table with an empty column has the
+    same rows and different headers: it stays one table.
+    """
+
+    header = below[0]
+    heads = [{header[c].strip().lower() for c in block[1:] if header[c].strip()} for block in blocks]
+    if any(heads[i] & heads[j] for i in range(len(heads)) for j in range(i + 1, len(heads))):
+        return True
+    ends = {max((i for i, row in enumerate(below) if any(row[c] != "" for c in block)), default=0)
+            for block in blocks}
+    return len(ends) > 1
 
 
 def _section_title(grid, machine, block, header, titles, fallback_index):

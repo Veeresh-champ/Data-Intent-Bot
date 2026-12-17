@@ -218,11 +218,103 @@ def summary_limitation(question, query):
     if len(metas) != len(names) or not all((m.get("shape") or {}).get("kind") == "summary" for m in metas):
         return None
     meta = metas[0]
-    dim = meta["shape"].get("dimension")
-    original = next((c.get("original") for c in meta.get("columns") or [] if c.get("name") == dim), dim)
-    what = f"per {original}"
+    originals = {c.get("name"): c.get("original") or c.get("name") for c in meta.get("columns") or []}
+    dims = meta["shape"].get("grain") or [meta["shape"].get("dimension")]
+    what = "per " + " × ".join(str(originals.get(d, d)) for d in dims if d)
     return (f"'{meta.get('label') or meta['_id']}' holds summary counts {what}, not individual company or "
             "contact records, so names are not available in this data. The matching counts are shown instead.")
+
+
+# Words too common in questions to identify one label of a breakdown table on their own.
+_LABEL_STOPWORDS = {"business", "services", "service", "technology", "software", "other", "others", "industries",
+                    "industry", "countries", "country", "employees", "employee", "revenue", "million", "billion",
+                    "companies", "company", "contacts", "management", "products", "product", "solutions"}
+_CROSS_SCAN = 5000
+
+
+def _label_patterns(label, loose):
+    """Regexes that find a breakdown label in a question: the whole label, or (loose) one distinctive word."""
+
+    text = label.strip().lower()
+    out = [text] if len(text) >= 3 else []
+    if loose:
+        out += [w for w in re.findall(r"[a-z][a-z-]{5,}", text) if w not in _LABEL_STOPWORDS]
+    return [re.compile(r"(?<![a-z0-9])" + re.escape(p) + r"(?![a-z0-9])") for p in out]
+
+
+def _mentioned_labels(question, rows, types):
+    """{type: [rows]} of the long table whose label the question names.
+
+    Whole labels are matched in every table ('Workday', 'United States'),
+    places also by their usual short forms ('US', 'UK') through ``geo``.
+    Small breakdown tables (industries, sizes) are also matched on one
+    distinctive word of a long label ('healthcare' -> 'Healthcare & Life
+    Sciences'). Within a table only the longest matching labels are kept.
+    """
+
+    from backend import geo
+
+    q = (question or "").lower()
+    places = set(geo.places_in_text(question or ""))
+    biggest = max(types.values()) if types else 0
+    hits = {}
+    for row in rows:
+        name, kind = row.get("name"), row.get("type")
+        if not isinstance(name, str) or not isinstance(kind, str):
+            continue
+        place = geo.lookup(name)
+        loose = types.get(kind, 0) < biggest and types.get(kind, 0) <= 60
+        if (place and place in places) or any(p.search(q) for p in _label_patterns(name, loose)):
+            hits.setdefault(kind, []).append(row)
+    for kind, found in hits.items():
+        longest = max(len(r["name"]) for r in found)
+        exact = [r for r in found if r["name"].lower() in q]
+        hits[kind] = (exact and [r for r in exact if len(r["name"]) == max(len(e["name"]) for e in exact)]) or \
+            [r for r in found if len(r["name"]) == longest]
+    return hits
+
+
+def crossed_breakdowns(question, query):
+    """A note when a question combines labels from two separate count tables of one file.
+
+    'Which US companies use Workday?' over a file whose software counts and
+    country counts are separate tables (a long table partitioned by ``type``)
+    cannot be answered: the file does not say how many Workday companies are
+    in the US. The note says so and gives each label's own counts, read from
+    the stored rows, so nothing is combined or estimated.
+    """
+
+    from backend.db import db
+
+    names = provenance.datasets_in(query) if isinstance(query, dict) else []
+    if not names:
+        return None
+    for meta in db["app_datasets"].find({"name": {"$in": names}}, {"name": 1, "label": 1, "shape": 1, "tables": 1,
+                                                                     "columns": 1}):
+        shape = meta.get("shape") or {}
+        if shape.get("partition") != "type":
+            continue
+        measures = [m for m in shape.get("measures") or [] if m not in ("type", "name")]
+        types = {t.get("type"): t.get("rows") or 0 for t in meta.get("tables") or []}
+        rows = list(db[meta["name"]].find({}, {"_id": 0, "type": 1, "name": 1, **{m: 1 for m in measures}})
+                    .limit(_CROSS_SCAN))
+        hits = _mentioned_labels(question, rows, types)
+        if len(hits) < 2:
+            continue
+        originals = {c.get("name"): c.get("original") or c.get("name") for c in meta.get("columns") or []}
+
+        def counts(row):
+            return ", ".join(f"{row[m]:,.0f} {str(originals.get(m, m)).lower()}" for m in measures
+                             if isinstance(row.get(m), (int, float)))
+
+        shown = "; ".join(f"{r['name']} ({kind}): {counts(r)}" for kind, found in hits.items() for r in found[:3])
+        labels = [found[0]["name"] for found in hits.values()]
+        noun = str(originals.get(measures[0], "records")).lower() if measures else "records"
+        return (f"'{meta.get('label') or meta['name']}' keeps {', '.join(hits)} in separate tables, each counting "
+                f"all {noun} of the file on its own. It does not say how many of the {labels[0]} {noun} also fall "
+                f"under {' / '.join(labels[1:])}, or which ones, so that combination cannot be answered from this "
+                f"data and is not estimated. The counts it does hold, separately: {shown}.")
+    return None
 
 
 def provider_problem(error: str) -> tuple[str, str]:
@@ -678,11 +770,24 @@ class ChatRun:
             for event in self.tool_events("query_mongodb", {"question": question},
                                           {"ok": False, "error": f"Not in the data: {missing}"}):
                 yield event
+            # A combination of two separate breakdowns (product x country): say what the file does hold.
+            crossed = None
+            try:
+                visible = await asyncio.to_thread(get_schema)  # the datasets this person can query
+            except Exception:  # noqa: BLE001 - the plain explanation below still applies
+                visible = {}
+            for name in list(visible or {})[:50]:
+                try:
+                    crossed = await asyncio.to_thread(crossed_breakdowns, question, {"collection": name})
+                except Exception:  # noqa: BLE001 - the plain explanation below still applies
+                    logger.warning("crossed breakdown check failed", exc_info=True)
+                if crossed:
+                    break
             yield self.text_start()
             yield self.text(fallback_message_ui(
                 "This data doesn't contain that",
-                f"None of the datasets available here has a field for {missing}, so I won't estimate it. "
-                "Pick another project in the header, or ask about a field this data has.",
+                crossed or (f"None of the datasets available here has a field for {missing}, so I won't estimate it. "
+                            "Pick another project in the header, or ask about a field this data has."),
                 "info",
             ))
             yield self.text_end()
@@ -745,11 +850,16 @@ class ChatRun:
             return
 
         truncated = len(result) >= settings.max_result_rows
-        try:
-            limitation = await asyncio.to_thread(summary_limitation, question, query)
-        except Exception:  # noqa: BLE001 - a missing note never blocks the verified result
-            logger.warning("summary limitation check failed", exc_info=True)
-            limitation = None
+        notes = []
+        for check in (summary_limitation, crossed_breakdowns):
+            try:
+                note = await asyncio.to_thread(check, question, query)
+            except Exception:  # noqa: BLE001 - a missing note never blocks the verified result
+                logger.warning("%s check failed", check.__name__, exc_info=True)
+                note = None
+            if note:
+                notes.append(note)
+        limitation = " ".join(notes) or None
         try:
             offer = await asyncio.to_thread(sample_offer, question, query)
         except Exception:  # noqa: BLE001 - no offer is the safe default
